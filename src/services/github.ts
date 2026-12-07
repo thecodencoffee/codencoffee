@@ -30,6 +30,34 @@ export async function fetchGitHubPublicData(): Promise<{
   }
 
   try {
+    // 1. Check server-side /api/github route first (uses private GITHUB_TOKEN Secret on Vercel)
+    try {
+      const proxyRes = await fetch('/api/github', { cache: 'no-store' });
+      const contentType = proxyRes.headers.get('content-type') || '';
+      if (proxyRes.ok && contentType.includes('application/json')) {
+        const proxyJson = await proxyRes.json();
+        if (proxyJson && (proxyJson.profile || Array.isArray(proxyJson.repos))) {
+          const publicOnly = (Array.isArray(proxyJson.repos) ? proxyJson.repos : []).filter(
+            (r: GitHubPublicRepo) => r.private === false && r.visibility !== 'private'
+          );
+          return {
+            profile: proxyJson.profile || null,
+            repos: publicOnly,
+            totalStars:
+              typeof proxyJson.totalStars === 'number'
+                ? proxyJson.totalStars
+                : publicOnly.reduce(
+                    (acc: number, r: GitHubPublicRepo) => acc + (r.stargazers_count || 0),
+                    0
+                  ),
+            error: proxyJson.error || null,
+          };
+        }
+      }
+    } catch {
+      // Fall back to direct GitHub REST API below when running without serverless route
+    }
+
     let targetUsername = DEFAULT_GITHUB_USERNAME;
     let profileData: GitHubUserProfile | null = null;
 
