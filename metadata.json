@@ -1,0 +1,6 @@
+{
+  "name": "codencoffee // Developer Portal",
+  "description": "Sleek dark monochrome developer website featuring Home, Discovery, Projects, and Social pages with code-only typography and blue robot loading skeletons.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
