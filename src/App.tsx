@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Analytics } from '@vercel/analytics/react';
 import { SpreadingButton } from './components/SpreadingButton';
 import { BlueRobotSkeleton } from './components/BlueRobotSkeleton';
 import { HomePage } from './components/HomePage';
@@ -565,6 +566,7 @@ export default function App() {
           <CodeNCoffeeLogoSvg className="w-7 h-7" />
         </button>
       </div>
+      <Analytics />
     </div>
   );
 }
