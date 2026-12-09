@@ -566,7 +566,10 @@ export default function App() {
           <CodeNCoffeeLogoSvg className="w-7 h-7" />
         </button>
       </div>
-      <Analytics />
+      <Analytics
+        route={activePage === 'home' ? '/' : `/${activePage}`}
+        path={activePage === 'home' ? '/' : `/${activePage}`}
+      />
     </div>
   );
 }
