@@ -3,17 +3,66 @@ import { GitHubPublicRepo, GitHubUserProfile, ProjectItem, ProjectCategory } fro
 export const DEFAULT_GITHUB_USERNAME = 'thecodencoffee';
 export const FALLBACK_GITHUB_USERNAME = 'msxfury';
 
-/**
- * Fetches public profile and strictly PUBLIC-ONLY repositories from GitHub API.
- * Automatically uses VITE_GITHUB_TOKEN from AI Studio Secrets if configured,
- * resolving the token owner's public profile and public-only repositories.
- */
-export async function fetchGitHubPublicData(): Promise<{
+const GITHUB_CACHE_KEY = 'codencoffee_github_public_cache_v1';
+
+export interface GitHubPublicDataResult {
   profile: GitHubUserProfile | null;
   repos: GitHubPublicRepo[];
   totalStars: number;
   error: string | null;
-}> {
+}
+
+export function readCachedGitHubData(): GitHubPublicDataResult | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(GITHUB_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GitHubPublicDataResult>;
+    const repos = (Array.isArray(parsed.repos) ? parsed.repos : []).filter(
+      (repo) => repo && repo.private === false && repo.visibility !== 'private'
+    );
+    if (!parsed.profile && repos.length === 0) return null;
+    const totalStars =
+      typeof parsed.totalStars === 'number'
+        ? parsed.totalStars
+        : repos.reduce((acc, r) => acc + (r.stargazers_count || 0), 0);
+    return {
+      profile: parsed.profile || null,
+      repos,
+      totalStars,
+      error: null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedGitHubData(data: GitHubPublicDataResult): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const publicOnlyRepos = (Array.isArray(data.repos) ? data.repos : []).filter(
+      (repo) => repo && repo.private === false && repo.visibility !== 'private'
+    );
+    if (!data.profile && publicOnlyRepos.length === 0) return;
+    window.localStorage.setItem(
+      GITHUB_CACHE_KEY,
+      JSON.stringify({
+        profile: data.profile,
+        repos: publicOnlyRepos,
+        totalStars: data.totalStars,
+      })
+    );
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+/**
+ * Fetches public profile and strictly PUBLIC-ONLY repositories from GitHub API.
+ * Uses server-side /api/github proxy first (for Vercel private GITHUB_TOKEN Secret),
+ * then falls back to parallel direct GitHub REST API requests.
+ */
+export async function fetchGitHubPublicData(): Promise<GitHubPublicDataResult> {
   const envToken =
     (typeof import.meta !== 'undefined' &&
       import.meta.env &&
@@ -40,7 +89,7 @@ export async function fetchGitHubPublicData(): Promise<{
           const publicOnly = (Array.isArray(proxyJson.repos) ? proxyJson.repos : []).filter(
             (r: GitHubPublicRepo) => r.private === false && r.visibility !== 'private'
           );
-          return {
+          const proxyResult: GitHubPublicDataResult = {
             profile: proxyJson.profile || null,
             repos: publicOnly,
             totalStars:
@@ -52,6 +101,8 @@ export async function fetchGitHubPublicData(): Promise<{
                   ),
             error: proxyJson.error || null,
           };
+          writeCachedGitHubData(proxyResult);
+          return proxyResult;
         }
       }
     } catch {
@@ -60,6 +111,7 @@ export async function fetchGitHubPublicData(): Promise<{
 
     let targetUsername = DEFAULT_GITHUB_USERNAME;
     let profileData: GitHubUserProfile | null = null;
+    let rawRepos: GitHubPublicRepo[] = [];
 
     // If a real GitHub token is configured in Secrets, fetch the token owner's profile directly
     if (cleanToken) {
@@ -73,58 +125,66 @@ export async function fetchGitHubPublicData(): Promise<{
       }
     }
 
-    if (!profileData) {
-      const profileRes = await fetch(
-        `https://api.github.com/users/${encodeURIComponent(targetUsername)}`,
-        { headers, cache: 'no-store' }
-      );
-      if (profileRes.ok) {
-        profileData = (await profileRes.json()) as GitHubUserProfile;
-      } else {
-        const fallbackRes = await fetch(
-          `https://api.github.com/users/${encodeURIComponent(FALLBACK_GITHUB_USERNAME)}`,
-          { headers, cache: 'no-store' }
-        );
-        if (fallbackRes.ok) {
-          profileData = (await fallbackRes.json()) as GitHubUserProfile;
-          targetUsername = FALLBACK_GITHUB_USERNAME;
-        } else {
-          throw new Error(`GitHub API responded with status ${profileRes.status}.`);
-        }
-      }
-    }
-
-    // Always fetch strictly PUBLIC repositories via /users/{username}/repos?type=public
-    const reposRes = await fetch(
-      `https://api.github.com/users/${encodeURIComponent(
-        targetUsername
-      )}/repos?type=public&sort=updated&per_page=100`,
-      { headers, cache: 'no-store' }
-    );
-
-    let rawRepos: GitHubPublicRepo[] = reposRes.ok
-      ? ((await reposRes.json()) as GitHubPublicRepo[])
-      : [];
-
-    // If no token was provided and default account has 0 public repos, check msxfury
-    if (!cleanToken && rawRepos.length === 0 && targetUsername !== FALLBACK_GITHUB_USERNAME) {
-      const fallbackReposRes = await fetch(
+    if (profileData) {
+      const reposRes = await fetch(
         `https://api.github.com/users/${encodeURIComponent(
-          FALLBACK_GITHUB_USERNAME
+          targetUsername
         )}/repos?type=public&sort=updated&per_page=100`,
         { headers, cache: 'no-store' }
       );
-      if (fallbackReposRes.ok) {
-        const fallbackRepos = (await fallbackReposRes.json()) as GitHubPublicRepo[];
-        if (Array.isArray(fallbackRepos) && fallbackRepos.length > 0) {
-          rawRepos = fallbackRepos;
-          const fallbackProfileRes = await fetch(
-            `https://api.github.com/users/${encodeURIComponent(FALLBACK_GITHUB_USERNAME)}`,
+      if (reposRes.ok) {
+        rawRepos = (await reposRes.json()) as GitHubPublicRepo[];
+      }
+    } else {
+      // Fetch profile and strictly PUBLIC repositories in parallel for minimum latency
+      const [profileRes, reposRes] = await Promise.all([
+        fetch(`https://api.github.com/users/${encodeURIComponent(targetUsername)}`, {
+          headers,
+          cache: 'no-store',
+        }),
+        fetch(
+          `https://api.github.com/users/${encodeURIComponent(
+            targetUsername
+          )}/repos?type=public&sort=updated&per_page=100`,
+          { headers, cache: 'no-store' }
+        ),
+      ]);
+
+      if (profileRes.ok) {
+        profileData = (await profileRes.json()) as GitHubUserProfile;
+      }
+      if (reposRes.ok) {
+        rawRepos = (await reposRes.json()) as GitHubPublicRepo[];
+      }
+
+      if (!profileData || (!cleanToken && rawRepos.length === 0 && targetUsername !== FALLBACK_GITHUB_USERNAME)) {
+        const [fallbackProfileRes, fallbackReposRes] = await Promise.all([
+          fetch(`https://api.github.com/users/${encodeURIComponent(FALLBACK_GITHUB_USERNAME)}`, {
+            headers,
+            cache: 'no-store',
+          }),
+          fetch(
+            `https://api.github.com/users/${encodeURIComponent(
+              FALLBACK_GITHUB_USERNAME
+            )}/repos?type=public&sort=updated&per_page=100`,
             { headers, cache: 'no-store' }
-          );
-          if (fallbackProfileRes.ok) {
-            profileData = (await fallbackProfileRes.json()) as GitHubUserProfile;
+          ),
+        ]);
+
+        if (!profileData && fallbackProfileRes.ok) {
+          profileData = (await fallbackProfileRes.json()) as GitHubUserProfile;
+          targetUsername = FALLBACK_GITHUB_USERNAME;
+        }
+        if (rawRepos.length === 0 && fallbackReposRes.ok) {
+          const fallbackRepos = (await fallbackReposRes.json()) as GitHubPublicRepo[];
+          if (Array.isArray(fallbackRepos) && fallbackRepos.length > 0) {
+            rawRepos = fallbackRepos;
+            if (fallbackProfileRes.ok && !profileData) {
+              profileData = (await fallbackProfileRes.json()) as GitHubUserProfile;
+            }
           }
+        } else if (!profileData) {
+          throw new Error(`GitHub API responded with status ${profileRes.status}.`);
         }
       }
     }
@@ -139,12 +199,14 @@ export async function fetchGitHubPublicData(): Promise<{
       0
     );
 
-    return {
+    const result: GitHubPublicDataResult = {
       profile: profileData,
       repos: publicOnlyRepos,
       totalStars,
       error: null,
     };
+    writeCachedGitHubData(result);
+    return result;
   } catch (err) {
     return {
       profile: null,

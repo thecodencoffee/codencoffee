@@ -14,12 +14,20 @@ import { MessyWhiteFlow } from './components/MessyWhiteFlow';
 import { SocialDotOrb } from './components/SocialDotOrb';
 import { HomeCursorBuilder } from './components/HomeCursorBuilder';
 import {
+  DiscordRedirectPayload,
+  DiscordVerificationView,
+} from './components/DiscordVerificationView';
+import {
   CodeNCoffeeLogoSvg,
   OfficialEmailSvg,
   OfficialGithubSvg,
   OfficialInstagramSvg,
 } from './components/Icons';
-import { fetchGitHubPublicData, mapRepoToProject } from './services/github';
+import {
+  fetchGitHubPublicData,
+  mapRepoToProject,
+  readCachedGitHubData,
+} from './services/github';
 import {
   ExploringEntry,
   GitHubPublicRepo,
@@ -94,8 +102,42 @@ const STORAGE_KEYS = {
 
 const VALID_PAGES: PageKey[] = ['home', 'discovery', 'projects', 'social'];
 
+function readInitialDiscordRedirect(): DiscordRedirectPayload | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const guildId = params.get('guild_id');
+    const permissions = params.get('permissions');
+    const state = params.get('state');
+    const error = params.get('error');
+    const errorDescription = params.get('error_description');
+
+    if (!code && !guildId && !error) {
+      return null;
+    }
+
+    // Immediately strip sensitive OAuth query params from the browser URL bar
+    const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+
+    return {
+      code,
+      guildId,
+      permissions,
+      state,
+      error,
+      errorDescription,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const appRootRef = useRef<HTMLDivElement | null>(null);
+  const [discordRedirect, setDiscordRedirect] =
+    useState<DiscordRedirectPayload | null>(() => readInitialDiscordRedirect());
   const [activePage, setActivePage] = useState<PageKey>(() => {
     try {
       const savedPage = sessionStorage.getItem(STORAGE_KEYS.ACTIVE_PAGE) as PageKey | null;
@@ -108,15 +150,24 @@ export default function App() {
     return 'home';
   });
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [isHomeCursorBuilding, setIsHomeCursorBuilding] = useState<boolean>(true);
+  const [isHomeCursorBuilding, setIsHomeCursorBuilding] = useState<boolean>(
+    () => !discordRedirect
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
+  const initialGitHubCache = React.useMemo(() => readCachedGitHubData(), []);
   const [githubProfile, setGithubProfile] = useState<GitHubUserProfile | null>(
-    null
+    () => initialGitHubCache?.profile ?? null
   );
-  const [githubRepos, setGithubRepos] = useState<GitHubPublicRepo[]>([]);
-  const [totalStars, setTotalStars] = useState<number>(0);
-  const [githubLoading, setGithubLoading] = useState<boolean>(true);
+  const [githubRepos, setGithubRepos] = useState<GitHubPublicRepo[]>(
+    () => initialGitHubCache?.repos ?? []
+  );
+  const [totalStars, setTotalStars] = useState<number>(
+    () => initialGitHubCache?.totalStars ?? 0
+  );
+  const [githubLoading, setGithubLoading] = useState<boolean>(
+    () => !initialGitHubCache || initialGitHubCache.repos.length === 0
+  );
   const [githubError, setGithubError] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
     null
@@ -170,9 +221,9 @@ export default function App() {
     }
   }, []);
 
-  // Initial fetch + automatic background polling every 30s + window focus & visibility auto-refresh
+  // Initial fetch (silent if cached repos are already hydrated) + background polling every 30s + window focus & visibility auto-refresh
   useEffect(() => {
-    loadGitHubData(false);
+    loadGitHubData(Boolean(initialGitHubCache && initialGitHubCache.repos.length > 0));
 
     const intervalId = window.setInterval(() => {
       loadGitHubData(true);
@@ -215,6 +266,7 @@ export default function App() {
   const navigateTo = useCallback(
     (nextPage: PageKey) => {
       setMobileMenuOpen(false);
+      setDiscordRedirect(null);
       setIsHomeCursorBuilding(false);
       setIsLoading(true);
       setActivePage(nextPage);
@@ -309,7 +361,14 @@ export default function App() {
 
       {/* Full-Width Edge-to-Edge Main Content Viewport */}
       <main className="relative flex-1 w-full px-4 sm:px-8 lg:px-12 py-8 sm:py-12 flex flex-col overflow-hidden">
-        {isLoading ? (
+        {discordRedirect ? (
+          <div className="relative z-10 w-full">
+            <DiscordVerificationView
+              redirect={discordRedirect}
+              onDismiss={() => setDiscordRedirect(null)}
+            />
+          </div>
+        ) : isLoading ? (
           <div className="relative z-10 w-full">
             <BlueRobotSkeleton page={activePage} />
           </div>

@@ -51,12 +51,13 @@ interface VirtualCursor {
 const CURSOR_COUNT = 18;
 
 /**
- * Full-page multi-cursor scratch builder exclusively for initial entry / refresh on the Home page.
+ * Full-page multi-cursor scratch builder for initial entry / refresh on any page.
  * 1. Holds a 100% blank black page (#020202) and waits until the user's cursor is inside the web viewport.
  * 2. As soon as the user's cursor is inside the website, takes all 18 duplicated cursors directly out from inside the user's cursor.
  * 3. Rebuilds every SVG, horizon arc, card, portrait silhouette, and writes every heading & paragraph (including About Me)
  *    character-by-character while keeping the active section centered via smooth auto-scroll down to the footer.
- * 4. Once finished at the footer, pulls all 18 duplicated cursors back inside the user's live cursor.
+ * 4. Once finished at the footer, pulls all 18 duplicated cursors back inside the user's live cursor and guarantees
+ *    all DOM elements (including async-loaded Featured Projects and Recently Updated Repositories) are 100% restored.
  */
 export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
   rootRef,
@@ -78,9 +79,68 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
   const dividerElsRef = useRef<
     { el: HTMLElement; docTop: number; startP: number }[]
   >([]);
-  const lastReposCountRef = useRef<number>(reposCount);
-  const latestReposCountRef = useRef<number>(reposCount);
-  latestReposCountRef.current = reposCount;
+  const touchedElsRef = useRef<Set<HTMLElement>>(new Set());
+  const touchedDividersRef = useRef<Set<HTMLElement>>(new Set());
+
+  const scannedDomVersionRef = useRef<number>(0);
+  const domVersionRef = useRef<number>(0);
+  const isInternalTextMutationRef = useRef<boolean>(false);
+
+  // Restore a text-writer element back to its clean plain text node
+  const restoreTextTarget = (t: BuildTarget) => {
+    if (t.preparedForWriting && typeof t.fullText === 'string') {
+      isInternalTextMutationRef.current = true;
+      t.el.textContent = t.fullText;
+      isInternalTextMutationRef.current = false;
+      t.preparedForWriting = false;
+      t.writtenSpan = undefined;
+      t.caretSpan = undefined;
+      t.unwrittenSpan = undefined;
+    }
+  };
+
+  // Guaranteed complete DOM cleanup so no card or text node can ever stay hidden
+  const restoreAllElements = () => {
+    targetsRef.current.forEach((t) => {
+      restoreTextTarget(t);
+      t.el.style.opacity = '';
+      t.el.style.clipPath = '';
+      t.el.style.transition = '';
+      t.el.removeAttribute('data-cb-managed');
+    });
+    touchedElsRef.current.forEach((el) => {
+      el.style.opacity = '';
+      el.style.clipPath = '';
+      el.style.transition = '';
+      el.removeAttribute('data-cb-managed');
+    });
+    touchedElsRef.current.clear();
+
+    dividerElsRef.current.forEach((d) => {
+      d.el.style.borderColor = '';
+    });
+    touchedDividersRef.current.forEach((el) => {
+      el.style.borderColor = '';
+    });
+    touchedDividersRef.current.clear();
+
+    const rootEl = rootRef.current;
+    if (rootEl) {
+      rootEl
+        .querySelectorAll<HTMLElement>('[data-cb-managed="1"]')
+        .forEach((el) => {
+          el.style.opacity = '';
+          el.style.clipPath = '';
+          el.style.transition = '';
+          el.removeAttribute('data-cb-managed');
+        });
+    }
+  };
+
+  // Signal post-commit DOM update whenever async GitHub repos arrive
+  useEffect(() => {
+    domVersionRef.current += 1;
+  }, [reposCount]);
 
   // Track user's live cursor position and detect the exact moment the cursor is inside the web viewport
   useEffect(() => {
@@ -141,21 +201,18 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
     };
   }, []);
 
-  // Restore a text-writer element back to its clean plain text node
-  const restoreTextTarget = (t: BuildTarget) => {
-    if (t.preparedForWriting && typeof t.fullText === 'string') {
-      t.el.textContent = t.fullText;
-      t.preparedForWriting = false;
-      t.writtenSpan = undefined;
-      t.caretSpan = undefined;
-      t.unwrittenSpan = undefined;
-    }
-  };
-
   // Prepare all buildable DOM targets and keep them hidden (opacity: 0) while waiting for cursor and during build
   const scanAndPrepareTargets = (currentGlobalP: number) => {
     const rootEl = rootRef.current;
     if (!rootEl) return;
+
+    // Sync DOM version snapshot so we only re-scan after actual post-commit DOM changes
+    scannedDomVersionRef.current = domVersionRef.current;
+
+    // If we are already near the end of the build or in outro, never hide late-arriving dynamic cards
+    if (currentGlobalP >= 0.85) {
+      return;
+    }
 
     const scrollY = window.scrollY || 0;
     const docHeight = Math.max(
@@ -164,9 +221,9 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
       window.innerHeight + 100
     );
 
-    // 1. Hide horizontal section/footer border-t and border-b dividers until the build wave reaches them
+    // 1. Hide only top-level section/footer horizontal divider lines (never borders inside cards)
     const dividerCandidates = rootEl.querySelectorAll<HTMLElement>(
-      'section, footer, [class*="border-t"], [class*="border-b"]'
+      'main section, footer, footer > div > div[class*="border-t"]'
     );
     const dividers: { el: HTMLElement; docTop: number; startP: number }[] = [];
     dividerCandidates.forEach((el) => {
@@ -176,15 +233,18 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
         0,
         Math.min(1, docTop / Math.max(1, docHeight - 150))
       );
-      const startP = 0.04 + normY * 0.86;
+      const startP = 0.04 + normY * 0.84;
       if (currentGlobalP < startP) {
         el.style.borderColor = 'transparent';
+        touchedDividersRef.current.add(el);
+      } else {
+        el.style.borderColor = '';
       }
       dividers.push({ el, docTop, startP });
     });
     dividerElsRef.current = dividers;
 
-    // 2. Collect visual build targets across Home, Discovery, Projects, Social, Header, and Footer
+    // 2. Collect clean visual build targets across Home, Discovery, Projects, Social, Header, and Footer
     const selector = [
       'header > button',
       'header nav button',
@@ -194,8 +254,7 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
       '.social-dot-orb-root',
       'main .rounded-2xl',
       'main .rounded-3xl',
-      'main [class*="bg-[#0"]',
-      'main [class*="bg-gradient-to-"]',
+      'main .rounded-full[class*="bg-[#0"]',
       'main section > div.text-xs',
       'main h1',
       'main h2',
@@ -229,22 +288,23 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
       allElements.push(node);
     });
 
-    // Sort strictly by vertical document position so the build wave and auto-scroll camera move together
+    // Sort strictly by vertical document position, guaranteeing parent containers ALWAYS precede descendants
     const sorted = allElements.map((el) => {
       const rect = el.getBoundingClientRect();
       const docTop = rect.top + scrollY;
       const docLeft = rect.left;
+      const classStr = typeof el.className === 'string' ? el.className : '';
       const isCard =
         (el.classList.contains('rounded-2xl') ||
           el.classList.contains('rounded-3xl') ||
-          el.className.includes('bg-[#0')) &&
+          classStr.includes('bg-[#0')) &&
         !el.classList.contains('scroll-drawn-face-root') &&
         !el.classList.contains('social-dot-orb-root');
       const isHorizon = el.classList.contains('messy-white-flow-root');
       return {
         el,
         rect,
-        docTop: isHorizon ? 30 : isCard ? docTop - 10 : docTop,
+        docTop: isHorizon ? 30 : isCard ? docTop - 12 : docTop,
         docLeft,
       };
     });
@@ -256,18 +316,65 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
       return a.docLeft - b.docLeft;
     });
 
-    const total = Math.max(1, sorted.length);
-    const newTargets: BuildTarget[] = [];
+    // Find the lowest document Y already reached by active/completed elements (for mid-build async arrivals)
+    let activeWaveDocY = 0;
+    if (currentGlobalP > 0) {
+      targetsRef.current.forEach((t) => {
+        if (
+          (t.completed || currentGlobalP >= t.startP) &&
+          t.kind !== 'horizon' &&
+          t.el.isConnected
+        ) {
+          const r = t.el.getBoundingClientRect();
+          const y = r.top + scrollY;
+          if (y > activeWaveDocY) activeWaveDocY = y;
+        }
+      });
+    }
 
-    sorted.forEach((item, index) => {
-      const { el, rect, docTop, docLeft } = item;
+    // Separate locked (already completed or currently drawing) targets from unstarted/new targets
+    const lockedTargets: BuildTarget[] = [];
+    const pendingItems: {
+      el: HTMLElement;
+      rect: DOMRect;
+      docTop: number;
+      docLeft: number;
+      prev?: BuildTarget;
+      isLateAboveWave: boolean;
+    }[] = [];
 
-      const prev = existingMap.get(el);
-      if (prev && currentGlobalP > 0) {
-        newTargets.push(prev);
+    sorted.forEach((item) => {
+      const prev = existingMap.get(item.el);
+      if (
+        prev &&
+        currentGlobalP > 0 &&
+        (prev.completed || currentGlobalP >= prev.startP)
+      ) {
+        lockedTargets.push(prev);
         return;
       }
+      const isLateAboveWave =
+        !prev &&
+        currentGlobalP > 0.04 &&
+        activeWaveDocY > 0 &&
+        item.docTop < activeWaveDocY - 40;
+      pendingItems.push({ ...item, prev, isLateAboveWave });
+    });
 
+    const regularPending = pendingItems.filter((p) => !p.isLateAboveWave);
+    const regularCount = Math.max(1, regularPending.length);
+    let regularCursor = 0;
+
+    const windowStart =
+      currentGlobalP > 0 ? Math.min(0.86, currentGlobalP + 0.01) : 0.02;
+    const windowSpan = Math.max(0.04, 0.89 - windowStart);
+
+    const newTargets: BuildTarget[] = [...lockedTargets];
+
+    pendingItems.forEach((item, listIdx) => {
+      const { el, rect, docTop, docLeft, prev, isLateAboveWave } = item;
+
+      const classStr = typeof el.className === 'string' ? el.className : '';
       const isPureTextNode =
         (el.tagName === 'H1' ||
           el.tagName === 'H2' ||
@@ -278,73 +385,86 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
         el.childElementCount === 0 &&
         (el.textContent || '').trim().length > 0;
 
-      let kind: TargetKind = 'text-clip';
-      let label = '<text/>';
+      let kind: TargetKind = prev ? prev.kind : 'text-clip';
+      let label = prev ? prev.label : '<text/>';
 
-      if (el.classList.contains('messy-white-flow-root')) {
-        kind = 'horizon';
-        label = '<svg:horizon/>';
-      } else if (
-        el.classList.contains('scroll-drawn-face-root') ||
-        el.classList.contains('social-dot-orb-root')
-      ) {
-        kind = 'portrait';
-        label = el.classList.contains('social-dot-orb-root')
-          ? '<canvas:orb/>'
-          : '<canvas:face/>';
-      } else if (
-        el.closest('header') &&
-        (el.querySelector('svg') || el.tagName === 'A')
-      ) {
-        kind = 'svg-logo';
-        label = '<svg:logo/>';
-      } else if (
-        el.classList.contains('rounded-2xl') ||
-        el.classList.contains('rounded-3xl') ||
-        el.className.includes('bg-[#0') ||
-        el.tagName === 'BUTTON' ||
-        el.tagName === 'A'
-      ) {
-        kind = 'box';
-        label =
-          el.tagName === 'BUTTON' || el.tagName === 'A'
-            ? '<button/>'
-            : '<card:ui/>';
-      } else if (isPureTextNode) {
-        kind = 'text-writer';
-        label =
-          el.tagName === 'P' || el.tagName === 'LI'
-            ? 'write:text'
-            : `<${el.tagName.toLowerCase()}/>`;
-      } else if (
-        el.tagName === 'H1' ||
-        el.tagName === 'H2' ||
-        el.tagName === 'H3' ||
-        el.tagName === 'H4'
-      ) {
-        kind = 'text-clip';
-        label = `<${el.tagName.toLowerCase()}/>`;
+      if (!prev) {
+        if (el.classList.contains('messy-white-flow-root')) {
+          kind = 'horizon';
+          label = '<svg:horizon/>';
+        } else if (
+          el.classList.contains('scroll-drawn-face-root') ||
+          el.classList.contains('social-dot-orb-root')
+        ) {
+          kind = 'portrait';
+          label = el.classList.contains('social-dot-orb-root')
+            ? '<canvas:orb/>'
+            : '<canvas:face/>';
+        } else if (
+          el.closest('header') &&
+          (el.querySelector('svg') || el.tagName === 'A')
+        ) {
+          kind = 'svg-logo';
+          label = '<svg:logo/>';
+        } else if (
+          el.classList.contains('rounded-2xl') ||
+          el.classList.contains('rounded-3xl') ||
+          classStr.includes('bg-[#0') ||
+          el.tagName === 'BUTTON' ||
+          el.tagName === 'A'
+        ) {
+          kind = 'box';
+          label =
+            el.tagName === 'BUTTON' || el.tagName === 'A'
+              ? '<button/>'
+              : '<card:ui/>';
+        } else if (isPureTextNode) {
+          kind = 'text-writer';
+          label =
+            el.tagName === 'P' || el.tagName === 'LI'
+              ? 'write:text'
+              : `<${el.tagName.toLowerCase()}/>`;
+        } else if (
+          el.tagName === 'H1' ||
+          el.tagName === 'H2' ||
+          el.tagName === 'H3' ||
+          el.tagName === 'H4'
+        ) {
+          kind = 'text-clip';
+          label = `<${el.tagName.toLowerCase()}/>`;
+        }
       }
 
-      // Strictly sequential progression from top to bottom
-      const seqFraction = index / Math.max(1, total - 1);
-      const startP = Math.max(
-        currentGlobalP > 0 ? currentGlobalP + 0.008 : 0.02,
-        0.02 + seqFraction * 0.89
-      );
+      let startP: number;
+      if (isLateAboveWave) {
+        // Newly mounted cards in a section the wave just passed: draw immediately so they appear right away
+        startP = Math.min(0.89, currentGlobalP + 0.004);
+      } else {
+        const seqFraction =
+          regularCount > 1 ? regularCursor / (regularCount - 1) : 0;
+        regularCursor += 1;
+        startP = Math.min(0.90, windowStart + seqFraction * windowSpan);
+      }
+
       const duration =
         kind === 'horizon'
           ? 0.08
           : kind === 'portrait'
           ? 0.075
           : kind === 'text-writer'
-          ? 0.062
+          ? 0.055
           : kind === 'box'
           ? 0.05
           : 0.045;
-      const endP = Math.min(0.988, startP + duration);
+      const endP = Math.min(0.96, startP + duration);
 
+      // Disable CSS transitions (e.g. Tailwind transition-all on Featured Projects cards) while cursor-drawing
+      // so browsers like Firefox never stall opacity or clip-path frames during 60fps reveals.
+      el.style.transition = 'none';
       el.style.opacity = '0';
+      el.style.clipPath = '';
+      el.setAttribute('data-cb-managed', '1');
+      touchedElsRef.current.add(el);
 
       newTargets.push({
         el,
@@ -356,20 +476,46 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
         height: rect.height,
         startP,
         endP,
-        primaryCursor: index % CURSOR_COUNT,
-        secondaryCursor: (index * 3 + 7) % CURSOR_COUNT,
+        primaryCursor: prev ? prev.primaryCursor : listIdx % CURSOR_COUNT,
+        secondaryCursor: prev
+          ? prev.secondaryCursor
+          : (listIdx * 3 + 7) % CURSOR_COUNT,
         completed: false,
-        fullText: isPureTextNode ? el.textContent || '' : undefined,
+        fullText: prev
+          ? prev.fullText
+          : isPureTextNode
+          ? el.textContent || ''
+          : undefined,
       });
     });
+
+    // Enforce strict invariant: every descendant target starts AFTER its ancestor card target
+    for (let i = 0; i < newTargets.length; i++) {
+      const child = newTargets[i];
+      if (child.completed) continue;
+      for (let j = 0; j < newTargets.length; j++) {
+        if (i === j) continue;
+        const parent = newTargets[j];
+        if (!parent.completed && parent.el.contains(child.el)) {
+          if (child.startP < parent.startP + 0.012) {
+            child.startP = Math.min(0.91, parent.startP + 0.012);
+            child.endP = Math.min(0.96, Math.max(child.endP, child.startP + 0.04));
+          }
+        }
+      }
+    }
 
     targetsRef.current = newTargets;
   };
 
-  // Hide all elements immediately on mount while waiting for user's cursor inside the page
+  // Hide all elements immediately on mount while waiting for user's cursor inside the page,
+  // and guarantee complete cleanup if the component unmounts early.
   useEffect(() => {
     window.scrollTo(0, 0);
     scanAndPrepareTargets(0);
+    return () => {
+      restoreAllElements();
+    };
   }, []);
 
   // Start the multi-cursor duplication & scratch-build ONLY once the user's cursor is inside the web viewport
@@ -385,6 +531,29 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
 
     let isCancelled = false;
     let rafId: number | null = null;
+
+    // Observe any dynamically mounted cards inside <main> (e.g. Featured Projects & Recently Updated)
+    const mainEl = root.querySelector('main');
+    const observer =
+      mainEl && typeof MutationObserver !== 'undefined'
+        ? new MutationObserver((mutations) => {
+            if (isInternalTextMutationRef.current) return;
+            for (const m of mutations) {
+              if (m.addedNodes && m.addedNodes.length > 0) {
+                for (let i = 0; i < m.addedNodes.length; i++) {
+                  const n = m.addedNodes[i];
+                  if (n instanceof HTMLElement) {
+                    domVersionRef.current += 1;
+                    return;
+                  }
+                }
+              }
+            }
+          })
+        : null;
+    if (observer && mainEl) {
+      observer.observe(mainEl, { childList: true, subtree: true });
+    }
 
     // Re-scan once right before starting in case GitHub repos resolved while waiting for cursor
     window.scrollTo(0, 0);
@@ -502,9 +671,13 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
 
       // Phase 1: Take all 18 duplicated cursors directly out from INSIDE the user's live cursor
       if (elapsed <= SPLIT_DURATION_MS) {
+        // Keep newly loaded GitHub repos hidden cleanly during Phase 1 so they don't flash before Phase 2
+        if (scannedDomVersionRef.current !== domVersionRef.current) {
+          scanAndPrepareTargets(0);
+        }
+
         const splitT = Math.max(0, Math.min(1, elapsed / SPLIT_DURATION_MS));
 
-        // Subtle pulse ring around the user's cursor as duplicated cursors emerge from inside it
         ctx.save();
         ctx.strokeStyle = `rgba(255, 255, 255, ${(1 - splitT * 0.7) * 0.75})`;
         ctx.lineWidth = 1.5;
@@ -514,19 +687,15 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
         ctx.restore();
 
         cursors.forEach((c) => {
-          // Each cursor emerges out from inside (liveUserX, liveUserY) after its staggered spawnDelay
           const localSpawn = Math.max(
             0,
             Math.min(1, (splitT - c.spawnDelay) / (1 - c.spawnDelay))
           );
           const easeOut = 1 - Math.pow(1 - localSpawn, 3);
 
-          c.x =
-            liveUserX + Math.cos(c.angleOffset) * c.radiusOffset * easeOut;
-          c.y =
-            liveUserY + Math.sin(c.angleOffset) * c.radiusOffset * easeOut;
+          c.x = liveUserX + Math.cos(c.angleOffset) * c.radiusOffset * easeOut;
+          c.y = liveUserY + Math.sin(c.angleOffset) * c.radiusOffset * easeOut;
 
-          // Scale grows from 0.12 (inside user's cursor tip) up to 1.0 as it emerges
           const cursorScale = 0.12 + easeOut * 0.88;
 
           if (localSpawn > 0.01) {
@@ -564,8 +733,7 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
         Math.min(1, buildElapsed / BUILD_DURATION_MS)
       );
 
-      if (lastReposCountRef.current !== latestReposCountRef.current) {
-        lastReposCountRef.current = latestReposCountRef.current;
+      if (scannedDomVersionRef.current !== domVersionRef.current) {
         scanAndPrepareTargets(globalP);
       }
 
@@ -595,17 +763,17 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
           if (!t.completed) {
             t.completed = true;
             restoreTextTarget(t);
-            t.el.style.opacity = '1';
+            t.el.style.opacity = '';
             t.el.style.clipPath = '';
+            t.el.style.transition = '';
+            t.el.removeAttribute('data-cb-managed');
           }
           continue;
         }
 
         // Element is actively being constructed right now
-        const localP = Math.max(
-          0,
-          Math.min(1, (globalP - t.startP) / (t.endP - t.startP))
-        );
+        const denom = Math.max(0.001, t.endP - t.startP);
+        const localP = Math.max(0, Math.min(1, (globalP - t.startP) / denom));
         const easeLocal = 1 - Math.pow(1 - localP, 2.0);
         const rect = t.el.getBoundingClientRect();
 
@@ -615,6 +783,17 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
           activeDocYCount += 1;
         }
 
+        // Ensure no managed ancestor card is stuck at opacity: 0 while its child is drawing
+        let ancestor = t.el.parentElement;
+        while (ancestor && ancestor !== root) {
+          if (ancestor.style.opacity === '0') {
+            ancestor.style.transition = 'none';
+            ancestor.style.opacity = '1';
+          }
+          ancestor = ancestor.parentElement;
+        }
+
+        t.el.style.transition = 'none';
         t.el.style.opacity = '1';
 
         const c1 = cursors[t.primaryCursor];
@@ -649,6 +828,7 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
           // True character-by-character live writing for About Me and all pure text headings & paragraphs
           if (!t.preparedForWriting) {
             t.preparedForWriting = true;
+            isInternalTextMutationRef.current = true;
             t.el.textContent = '';
             const wSpan = document.createElement('span');
             const cSpan = document.createElement('span');
@@ -662,6 +842,7 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
             t.el.appendChild(wSpan);
             t.el.appendChild(cSpan);
             t.el.appendChild(uSpan);
+            isInternalTextMutationRef.current = false;
 
             t.writtenSpan = wSpan;
             t.caretSpan = cSpan;
@@ -676,8 +857,10 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
             )
           );
           if (t.writtenSpan && t.unwrittenSpan) {
+            isInternalTextMutationRef.current = true;
             t.writtenSpan.textContent = t.fullText.slice(0, charCount);
             t.unwrittenSpan.textContent = t.fullText.slice(charCount);
+            isInternalTextMutationRef.current = false;
           }
 
           const caretRect = t.caretSpan
@@ -697,7 +880,6 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
           c1.activeLabel = t.label;
           c1.isWorking = true;
 
-          // Draw live white typing caret right at the character being written
           if (tipY >= -20 && tipY <= vh + 20) {
             ctx.save();
             ctx.fillStyle = '#FFFFFF';
@@ -781,8 +963,7 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
         }
       }
 
-      // Synchronized Camera Auto-Scroll: keeps the active build wave (including About Me) centered in front of the user
-      // and scrolls all the way down to the bottom of the footer by the end of the build.
+      // Synchronized Camera Auto-Scroll: keeps the active build wave centered in front of the user
       const docHeight = Math.max(
         document.documentElement.scrollHeight,
         document.body.scrollHeight
@@ -915,14 +1096,7 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
       if (buildElapsed < BUILD_DURATION_MS + OUTRO_DURATION_MS) {
         rafId = requestAnimationFrame(animate);
       } else {
-        targetsRef.current.forEach((t) => {
-          restoreTextTarget(t);
-          t.el.style.opacity = '';
-          t.el.style.clipPath = '';
-        });
-        dividerElsRef.current.forEach((d) => {
-          d.el.style.borderColor = '';
-        });
+        restoreAllElements();
         onComplete();
       }
     };
@@ -931,17 +1105,13 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
 
     return () => {
       isCancelled = true;
+      if (observer) {
+        observer.disconnect();
+      }
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
       }
-      targetsRef.current.forEach((t) => {
-        restoreTextTarget(t);
-        t.el.style.opacity = '';
-        t.el.style.clipPath = '';
-      });
-      dividerElsRef.current.forEach((d) => {
-        d.el.style.borderColor = '';
-      });
+      restoreAllElements();
     };
   }, [waitingForCursorInside, rootRef]);
 
