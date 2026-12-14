@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 interface HomeCursorBuilderProps {
   rootRef: React.RefObject<HTMLDivElement | null>;
   reposCount: number;
+  initialPointer?: { x: number; y: number } | null;
   onComplete: () => void;
 }
 
@@ -62,17 +63,28 @@ const CURSOR_COUNT = 18;
 export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
   rootRef,
   reposCount,
+  initialPointer = null,
   onComplete,
 }) => {
-  const [waitingForCursorInside, setWaitingForCursorInside] =
-    useState<boolean>(true);
+  const hasInitialPointer = Boolean(
+    initialPointer &&
+      initialPointer.x >= 0 &&
+      initialPointer.y >= 0 &&
+      typeof window !== 'undefined' &&
+      initialPointer.x <= window.innerWidth &&
+      initialPointer.y <= window.innerHeight
+  );
+
+  const [waitingForCursorInside, setWaitingForCursorInside] = useState<boolean>(
+    !hasInitialPointer
+  );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sensorGridRef = useRef<HTMLDivElement | null>(null);
 
   const pointerPosRef = useRef<{ x: number; y: number; isInside: boolean }>({
-    x: 0,
-    y: 0,
-    isInside: false,
+    x: hasInitialPointer && initialPointer ? initialPointer.x : 0,
+    y: hasInitialPointer && initialPointer ? initialPointer.y : 0,
+    isInside: hasInitialPointer,
   });
 
   const targetsRef = useRef<BuildTarget[]>([]);
@@ -508,9 +520,9 @@ export const HomeCursorBuilder: React.FC<HomeCursorBuilderProps> = ({
     targetsRef.current = newTargets;
   };
 
-  // Hide all elements immediately on mount while waiting for user's cursor inside the page,
+  // Hide all elements synchronously before first paint so there is zero flash before cursors build the page,
   // and guarantee complete cleanup if the component unmounts early.
-  useEffect(() => {
+  useLayoutEffect(() => {
     window.scrollTo(0, 0);
     scanAndPrepareTargets(0);
     return () => {

@@ -153,6 +153,12 @@ export default function App() {
   const [isHomeCursorBuilding, setIsHomeCursorBuilding] = useState<boolean>(
     () => !discordRedirect
   );
+  const [cursorBuildOrigin, setCursorBuildOrigin] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [cursorBuildNonce, setCursorBuildNonce] = useState<number>(0);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
   const initialGitHubCache = React.useMemo(() => readCachedGitHubData(), []);
@@ -292,6 +298,32 @@ export default function App() {
     );
   };
 
+  // Track cursor coordinates while on Discord verification so continuing immediately spawns cursors from the user's pointer
+  useEffect(() => {
+    if (!discordRedirect) return;
+    const handleTrackPointer = (e: MouseEvent | PointerEvent) => {
+      if (e.clientX > 0 || e.clientY > 0) {
+        lastPointerRef.current = { x: e.clientX, y: e.clientY };
+      }
+    };
+    window.addEventListener('pointermove', handleTrackPointer, { passive: true });
+    window.addEventListener('pointerdown', handleTrackPointer, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', handleTrackPointer);
+      window.removeEventListener('pointerdown', handleTrackPointer);
+    };
+  }, [discordRedirect]);
+
+  const handleContinueFromDiscord = useCallback(() => {
+    setDiscordRedirect(null);
+    setActivePage('home');
+    setIsLoading(false);
+    setCursorBuildOrigin(lastPointerRef.current);
+    setCursorBuildNonce((n) => n + 1);
+    setIsHomeCursorBuilding(true);
+    window.scrollTo(0, 0);
+  }, []);
+
   const navItems: { key: PageKey; label: string }[] = [
     { key: 'home', label: 'Home' },
     { key: 'discovery', label: 'Discovery' },
@@ -306,10 +338,14 @@ export default function App() {
     >
       {isHomeCursorBuilding && (
         <HomeCursorBuilder
-          key={`scratch-builder-${activePage}`}
+          key={`scratch-builder-${activePage}-${cursorBuildNonce}`}
           rootRef={appRootRef}
           reposCount={githubRepos.length}
-          onComplete={() => setIsHomeCursorBuilding(false)}
+          initialPointer={cursorBuildOrigin}
+          onComplete={() => {
+            setIsHomeCursorBuilding(false);
+            setCursorBuildOrigin(null);
+          }}
         />
       )}
       {/* Full-Width Top Navigation Inspired by Reference Layout (Top-Left Logo + Centered Links + Right Icon) */}
@@ -365,7 +401,7 @@ export default function App() {
           <div className="relative z-10 w-full">
             <DiscordVerificationView
               redirect={discordRedirect}
-              onDismiss={() => setDiscordRedirect(null)}
+              onDismiss={handleContinueFromDiscord}
             />
           </div>
         ) : isLoading ? (
