@@ -591,6 +591,23 @@ export default function App() {
                 </a>
 
                 <a
+                  id="cy-effective-orcid-url"
+                  className="underline inline-flex items-center gap-2.5 text-xs sm:text-sm text-white/65 hover:text-white transition-colors w-fit max-w-full"
+                  href="https://orcid.org/0009-0004-7304-700X"
+                  target="orcid.widget"
+                  rel="me noopener noreferrer"
+                  style={{ verticalAlign: 'top' }}
+                >
+                  <img
+                    src="https://orcid.org/sites/default/files/images/orcid_16x16.png"
+                    style={{ width: '1em', marginInlineStart: '0.5em' }}
+                    className="shrink-0"
+                    alt="ORCID iD icon"
+                  />
+                  <span className="min-w-0 break-all">https://orcid.org/0009-0004-7304-700X</span>
+                </a>
+
+                <a
                   href="mailto:thekylex25@gmail.com"
                   className="inline-flex items-center gap-2.5 text-xs sm:text-sm text-white/65 hover:text-white transition-colors w-fit"
                 >
