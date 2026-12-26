@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   ExploringEntry,
   GitHubPublicRepo,
@@ -6,17 +6,18 @@ import {
   PageKey,
   ProjectItem,
 } from '../types';
-import { SpreadingButton } from './SpreadingButton';
 import {
-  OfficialEmailSvg,
-  OfficialGithubSvg,
-  OfficialInstagramSvg,
-} from './Icons';
-import { ScrollDrawnFace } from './ScrollDrawnFace';
+  CoffeeCup3D,
+  TimelineStatePayload,
+  getHomeRunwayHeightVh,
+  mapRawScrollToStory,
+} from './CoffeeCup3D';
+import { HeroMatrixBackground } from './HeroMatrixBackground';
 
 interface HomePageProps {
   onNavigate: (page: PageKey) => void;
   onOpenProjectDetail: (projectId: string) => void;
+  onNavThemeChange?: (theme: 'dark' | 'light') => void;
   projects: ProjectItem[];
   githubProfile: GitHubUserProfile | null;
   githubRepos: GitHubPublicRepo[];
@@ -25,589 +26,564 @@ interface HomePageProps {
   exploringEntries: ExploringEntry[];
 }
 
-const WHAT_I_DO = [
-  {
-    title: 'Artificial Intelligence',
-    description:
-      'Exploring AI models, LLM integrations, intelligent applications, AI assistants, and agent-based systems.',
-  },
-  {
-    title: 'Software Development',
-    description:
-      'Building websites, web applications, software tools, backend systems, and digital platforms.',
-  },
-  {
-    title: 'Automation',
-    description:
-      'Creating automated workflows, integrating APIs, experimenting with AI agents, and simplifying complex processes.',
-  },
-  {
-    title: 'UI/UX Design',
-    description:
-      'Designing modern interfaces, interactive experiences, visual systems, and functional digital products.',
-  },
-  {
-    title: 'Open Source',
-    description:
-      'Exploring open-source technologies, developing software tools, and contributing to the developer ecosystem.',
-  },
-];
-
-const TECHNOLOGIES_AND_TOOLS = [
-  'Python',
-  'JavaScript',
-  'TypeScript',
-  'React',
-  'Next.js',
-  'Node.js',
-  'Supabase',
-  'Git',
-  'GitHub',
-  'Gemini',
-  'NVIDIA NIM',
-  'Figma',
-];
-
 export const HomePage: React.FC<HomePageProps> = ({
-  onNavigate,
   onOpenProjectDetail,
+  onNavThemeChange,
   projects,
   githubProfile,
   githubRepos,
   totalStars,
   githubLoading,
-  exploringEntries,
 }) => {
-  const [activeDisciplineIndex, setActiveDisciplineIndex] = useState<number>(0);
+  const stageRef = useRef<HTMLElement | null>(null);
+  const scrollProgressRef = useRef<number>(0);
+  const stageOverlayRef = useRef<HTMLDivElement | null>(null);
+  const backdropFadeRef = useRef<HTMLDivElement | null>(null);
+  const heroBgRef = useRef<HTMLDivElement | null>(null);
 
-  const featuredProjects = projects.slice(0, 4);
-  const recentRepos = [...githubRepos]
-    .sort(
-      (a, b) =>
-        new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
-    )
-    .slice(0, 4);
+  // Light rising curtain & dark curved grid backgrounds
+  const whiteCurtainRef = useRef<HTMLDivElement | null>(null);
+  const darkGridRef = useRef<HTMLDivElement | null>(null);
 
-  const contributionWeeks = React.useMemo(() => {
-    const activityMap = new Map<string, number>();
-    githubRepos.forEach((repo) => {
-      if (repo.updated_at) {
-        const dayKey = repo.updated_at.slice(0, 10);
-        activityMap.set(dayKey, (activityMap.get(dayKey) || 0) + 2);
+  // Left vertical scroll ruler
+  const rulerRef = useRef<HTMLDivElement | null>(null);
+  const rulerLabelRef = useRef<HTMLDivElement | null>(null);
+  const rulerDotRef = useRef<HTMLDivElement | null>(null);
+
+  // Featured Projects bottom-left caption overlay + hit target
+  const captionBoxRef = useRef<HTMLDivElement | null>(null);
+  const captionMetaRef = useRef<HTMLDivElement | null>(null);
+  const captionTitleRef = useRef<HTMLHeadingElement | null>(null);
+  const captionDescRef = useRef<HTMLParagraphElement | null>(null);
+  const captionTagsRef = useRef<HTMLDivElement | null>(null);
+  const hitTargetRef = useRef<HTMLButtonElement | null>(null);
+  const activeCardIdxRef = useRef<number>(-1);
+  const lastCaptionIdxRef = useRef<number>(-1);
+
+  // Light phase overlays (Image 2: About Me, Images 3-4: GitHub Overview)
+  const aboutOverlayRef = useRef<HTMLDivElement | null>(null);
+  const githubOverlayRef = useRef<HTMLDivElement | null>(null);
+
+  // Dark curved-grid GitHub repo showcase right-side text column (exact match to reference screenshot 3)
+  const repoInfoRef = useRef<HTMLDivElement | null>(null);
+  const repoBadgeRef = useRef<HTMLDivElement | null>(null);
+  const repoNameRef = useRef<HTMLHeadingElement | null>(null);
+  const repoDescRef = useRef<HTMLParagraphElement | null>(null);
+  const repoMetaRef = useRef<HTMLDivElement | null>(null);
+  const repoLinkRef = useRef<HTMLAnchorElement | null>(null);
+  const repoHitLinkRef = useRef<HTMLAnchorElement | null>(null);
+  const lastRepoIdxRef = useRef<number>(-1);
+
+  const lastThemeRef = useRef<'dark' | 'light'>('dark');
+
+  const featuredProjects = useMemo(() => projects.slice(0, 4), [projects]);
+
+  // Every single public GitHub repository sorted newest updated first
+  const allPublicRepos = useMemo(
+    () =>
+      [...githubRepos]
+        .filter((r) => r.private === false && r.visibility !== 'private')
+        .sort(
+          (a, b) =>
+            new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+        ),
+    [githubRepos]
+  );
+
+  // Exact per-repo runway height (~185vh per card) so every repo scrolls slowly at 1:1 user wheel speed
+  const runwayHeightVh = useMemo(
+    () => getHomeRunwayHeightVh(allPublicRepos.length),
+    [allPublicRepos.length]
+  );
+
+  const handleTimelineChange = useCallback(
+    (state: TimelineStatePayload) => {
+      // 1. Dynamic navbar light/dark theme swap
+      if (state.theme !== lastThemeRef.current) {
+        lastThemeRef.current = state.theme;
+        if (onNavThemeChange) {
+          onNavThemeChange(state.theme);
+        }
       }
-      if (repo.pushed_at) {
-        const pushKey = repo.pushed_at.slice(0, 10);
-        activityMap.set(pushKey, (activityMap.get(pushKey) || 0) + 2);
-      }
-    });
 
-    const today = new Date();
-    const weeks: { date: string; level: number }[][] = [];
-    for (let w = 51; w >= 0; w--) {
-      const week: { date: string; level: number }[] = [];
-      for (let d = 0; d < 7; d++) {
-        const cellDate = new Date(today);
-        cellDate.setDate(today.getDate() - (w * 7 + (6 - d)));
-        const iso = cellDate.toISOString().slice(0, 10);
-        const count = activityMap.get(iso) || 0;
-        const level = count >= 4 ? 3 : count >= 2 ? 2 : count >= 1 ? 1 : 0;
-        week.push({ date: iso, level });
+      // 2. Left scroll ruler label
+      if (rulerLabelRef.current && rulerLabelRef.current.textContent !== state.sectionLabel) {
+        rulerLabelRef.current.textContent = state.sectionLabel;
       }
-      weeks.push(week);
-    }
-    return weeks;
-  }, [githubRepos]);
 
-  const activeDiscipline = WHAT_I_DO[activeDisciplineIndex] || WHAT_I_DO[0];
+      // 3. Featured Projects bottom-left caption overlay
+      activeCardIdxRef.current = state.featuredIdx;
+      if (hitTargetRef.current) {
+        hitTargetRef.current.style.pointerEvents =
+          state.featuredClickable && state.featuredIdx >= 0 ? 'auto' : 'none';
+      }
+      const box = captionBoxRef.current;
+      if (box) {
+        if (
+          state.featuredIdx < 0 ||
+          state.featuredIdx >= featuredProjects.length ||
+          state.featuredAlpha <= 0.01
+        ) {
+          box.style.opacity = '0';
+          box.style.transform = 'translate3d(0, 12px, 0)';
+        } else {
+          if (lastCaptionIdxRef.current !== state.featuredIdx) {
+            lastCaptionIdxRef.current = state.featuredIdx;
+            const proj = featuredProjects[state.featuredIdx];
+            if (captionMetaRef.current) {
+              captionMetaRef.current.textContent = `${String(
+                state.featuredIdx + 1
+              ).padStart(2, '0')}  ·  ${proj.categories[0] || 'Software'}  ·  ${
+                proj.status
+              }`;
+            }
+            if (captionTitleRef.current) {
+              captionTitleRef.current.textContent = proj.name;
+            }
+            if (captionDescRef.current) {
+              captionDescRef.current.textContent = proj.description;
+            }
+            if (captionTagsRef.current) {
+              const tags = proj.technologies.slice(0, 4);
+              captionTagsRef.current.innerHTML = '';
+              tags.forEach((tag) => {
+                const span = document.createElement('span');
+                span.className =
+                  'inline-block border border-white/30 bg-black/55 px-2.5 py-0.5 text-[11px] text-white/85 rounded-sm';
+                span.textContent = tag;
+                captionTagsRef.current!.appendChild(span);
+              });
+            }
+          }
+          box.style.opacity = state.featuredAlpha.toFixed(3);
+          const lift = (1 - state.featuredAlpha) * 14;
+          box.style.transform = `translate3d(0, ${lift.toFixed(1)}px, 0)`;
+        }
+      }
+
+      // 4. Right-side GitHub Repository Info Column (Image 6)
+      const rBox = repoInfoRef.current;
+      if (rBox) {
+        if (
+          state.repoIdx < 0 ||
+          state.repoIdx >= allPublicRepos.length ||
+          state.repoAlpha <= 0.01
+        ) {
+          rBox.style.opacity = '0';
+          rBox.style.pointerEvents = 'none';
+          rBox.style.transform = 'translate3d(18px, -50%, 0)';
+          if (repoHitLinkRef.current) {
+            repoHitLinkRef.current.style.pointerEvents = 'none';
+          }
+        } else {
+          if (lastRepoIdxRef.current !== state.repoIdx) {
+            lastRepoIdxRef.current = state.repoIdx;
+            const repo = allPublicRepos[state.repoIdx];
+            if (repoBadgeRef.current) {
+              repoBadgeRef.current.textContent = (repo.language || 'GITHUB').toUpperCase();
+            }
+            if (repoNameRef.current) {
+              repoNameRef.current.textContent = repo.name;
+            }
+            if (repoDescRef.current) {
+              repoDescRef.current.textContent =
+                repo.description ||
+                'Open-source public repository built and maintained by thecodencoffee on GitHub.';
+            }
+            if (repoMetaRef.current) {
+              repoMetaRef.current.textContent = `thecodencoffee/${repo.name} — ${
+                repo.language || 'Source Code'
+              } repository with ${repo.stargazers_count} star${
+                repo.stargazers_count === 1 ? '' : 's'
+              }. Last updated ${new Date(repo.updated_at).toLocaleDateString()}.`;
+            }
+            if (repoLinkRef.current) {
+              repoLinkRef.current.href = repo.html_url;
+            }
+            if (repoHitLinkRef.current) {
+              repoHitLinkRef.current.href = repo.html_url;
+              repoHitLinkRef.current.setAttribute('aria-label', `Open ${repo.name} on GitHub`);
+            }
+          }
+          rBox.style.opacity = state.repoAlpha.toFixed(3);
+          rBox.style.pointerEvents = state.repoClickable ? 'auto' : 'none';
+          const shiftY = (1 - state.repoAlpha) * 16;
+          rBox.style.transform = `translate3d(0, ${shiftY.toFixed(1)}px, 0)`;
+          if (repoHitLinkRef.current) {
+            repoHitLinkRef.current.style.pointerEvents = state.repoClickable ? 'auto' : 'none';
+          }
+        }
+      }
+    },
+    [featuredProjects, allPublicRepos, onNavThemeChange]
+  );
+
+  // Reset navbar back to dark when leaving HomePage
+  useEffect(() => {
+    return () => {
+      if (onNavThemeChange) {
+        onNavThemeChange('dark');
+      }
+    };
+  }, [onNavThemeChange]);
+
+  useEffect(() => {
+    let rafId = 0;
+
+    const smoothstep = (x: number, e0: number, e1: number) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    const repoCount = allPublicRepos.length;
+
+    const updateScrollChoreography = () => {
+      const stage = stageRef.current;
+      const overlay = stageOverlayRef.current;
+
+      if (stage && overlay) {
+        const rect = stage.getBoundingClientRect();
+        const vh = Math.max(1, window.innerHeight);
+        const maxScroll = Math.max(1, rect.height - vh);
+        const rawP = Math.max(0, Math.min(1, -rect.top / maxScroll));
+
+        // Direct 1:1 user scroll feed (no double-damping lag or catch-up rushing!)
+        scrollProgressRef.current = rawP;
+        const p = mapRawScrollToStory(rawP, repoCount);
+
+        // Completely hide fixed overlay right after the last repo card so Footer shows cleanly
+        const runwayDone = rawP >= 0.998;
+        if (runwayDone) {
+          overlay.style.visibility = 'hidden';
+          overlay.style.opacity = '0';
+          if (onNavThemeChange && lastThemeRef.current !== 'dark') {
+            lastThemeRef.current = 'dark';
+            onNavThemeChange('dark');
+          }
+        } else {
+          overlay.style.visibility = 'visible';
+          const exitFade = 1 - smoothstep(p, 0.955, 0.996);
+          overlay.style.opacity = exitFade.toFixed(3);
+        }
+
+        // Fade animated Hero concave mosaic grid smoothly out as Featured Projects arrive
+        if (heroBgRef.current) {
+          const heroOut = 1 - smoothstep(p, 0.04, 0.14);
+          heroBgRef.current.style.opacity = heroOut.toFixed(3);
+        }
+
+        // Subtle dark tint behind Featured Projects curved carousel
+        if (backdropFadeRef.current) {
+          const enterTint = smoothstep(p, 0.04, 0.09);
+          const leaveTint = 1 - smoothstep(p, 0.24, 0.28);
+          backdropFadeRef.current.style.opacity = (enterTint * leaveTint * 0.65).toFixed(3);
+        }
+
+        // Rising Curved White Sheet Curtain (stays subtly behind the slanted white edges of the zoom portal!)
+        if (whiteCurtainRef.current) {
+          const rise = smoothstep(p, 0.24, 0.30);
+          const fadeOut = 1 - smoothstep(p, 0.57, 0.625);
+          if (rise <= 0.001 || fadeOut <= 0.001) {
+            whiteCurtainRef.current.style.opacity = '0';
+            whiteCurtainRef.current.style.transform = 'translate3d(0, 106%, 0)';
+          } else {
+            const ty = (1 - rise) * 106;
+            whiteCurtainRef.current.style.opacity = fadeOut.toFixed(3);
+            whiteCurtainRef.current.style.transform = `translate3d(0, ${ty.toFixed(2)}%, 0)`;
+          }
+        }
+
+        // ABOUT ME Left-Side English Block
+        if (aboutOverlayRef.current) {
+          const aboutIn = smoothstep(p, 0.29, 0.325);
+          const aboutOut = 1 - smoothstep(p, 0.375, 0.405);
+          const aboutAlpha = aboutIn * aboutOut;
+          aboutOverlayRef.current.style.opacity = aboutAlpha.toFixed(3);
+          const shiftY = (1 - aboutIn) * 24 - (1 - aboutOut) * 18;
+          aboutOverlayRef.current.style.transform = `translate3d(0, calc(-50% + ${shiftY.toFixed(
+            1
+          )}px), 0)`;
+        }
+
+        // GITHUB OVERVIEW (Giant Outline + Right-Side Live GitHub Stats, blurring into Chromatic Warp Portal)
+        if (githubOverlayRef.current) {
+          const ghIn = smoothstep(p, 0.39, 0.43);
+          const ghBlur = smoothstep(p, 0.48, 0.54);
+          const ghOut = 1 - smoothstep(p, 0.515, 0.56);
+          const ghAlpha = ghIn * ghOut;
+          githubOverlayRef.current.style.opacity = ghAlpha.toFixed(3);
+          const blurPx = ghBlur * 8;
+          githubOverlayRef.current.style.filter =
+            blurPx > 0.1 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
+        }
+
+        // Dark Curved Perspective Grid World Behind Breathing Gap & All Public GitHub Repos
+        if (darkGridRef.current) {
+          const dgIn = smoothstep(p, 0.58, 0.64);
+          const dgOut = 1 - smoothstep(p, 0.96, 0.996);
+          darkGridRef.current.style.opacity = (dgIn * dgOut).toFixed(3);
+        }
+
+        // Left-edge vertical scroll ruler color & indicator position
+        if (rulerRef.current && rulerDotRef.current) {
+          const isLight = p >= 0.28 && p < 0.55;
+          rulerRef.current.style.color = isLight
+            ? 'rgba(15, 20, 26, 0.72)'
+            : 'rgba(255, 255, 255, 0.62)';
+          rulerDotRef.current.style.top = `${(p * 100).toFixed(2)}%`;
+          rulerDotRef.current.style.backgroundColor = isLight ? '#111111' : '#FFFFFF';
+        }
+      }
+
+      rafId = requestAnimationFrame(updateScrollChoreography);
+    };
+
+    rafId = requestAnimationFrame(updateScrollChoreography);
+    return () => cancelAnimationFrame(rafId);
+  }, [onNavThemeChange, allPublicRepos.length]);
+
+  const publicRepoCount = githubProfile?.public_repos ?? allPublicRepos.length;
+  const followersCount = githubProfile?.followers ?? 0;
 
   return (
-    <div className="w-full space-y-16 sm:space-y-20">
-      {/* 1. Reference-Inspired Hero Section with Center Console Box Inside the Horizon Arc */}
+    <div className="w-full">
+      {/* Full-Experience Scroll Runway terminating seamlessly into Global Footer */}
       <section
-        aria-labelledby="home-hero-title"
-        className="w-full pt-4 sm:pt-8 pb-6 flex flex-col items-center text-center space-y-8"
+        ref={stageRef}
+        aria-label="codencoffee"
+        style={{ height: `${runwayHeightVh}vh` }}
+        className="relative z-30 pointer-events-none w-full"
       >
-        {/* Main Centered Headline & Subtitle */}
-        <div className="max-w-3xl mx-auto space-y-4 px-2">
-          <h1
-            id="home-hero-title"
-            className="text-3xl sm:text-5xl lg:text-6xl font-bold text-white tracking-tight leading-[1.12]"
-          >
-            Building Ideas Into{' '}
-            <span className="italic font-normal text-white">
-              Digital Reality.
-            </span>
-          </h1>
-          <p className="text-xs sm:text-sm text-white/75 leading-relaxed max-w-2xl mx-auto">
-            I&apos;m codeNcoffee, an independent developer passionate about
-            Artificial Intelligence, software development, automation, and
-            creating meaningful digital experiences.
-          </p>
-        </div>
-
-        {/* Central Dark Console Card Positioned Under the Glowing Horizon Crest */}
-        <div className="w-full max-w-3xl mx-auto rounded-2xl bg-[#070707]/95 backdrop-blur-md border border-white/15 p-5 sm:p-7 text-left shadow-[0_20px_90px_rgba(0,0,0,0.9)] space-y-6">
-          <div className="space-y-2">
-            <p className="text-xs sm:text-sm text-white/85 leading-relaxed">
-              I explore emerging technologies, experiment with new ideas, and
-              turn concepts into functional software.
-            </p>
-            <p className="text-xs text-white/50 leading-relaxed">
-              {activeDiscipline.title}: {activeDiscipline.description}
-            </p>
-          </div>
-
-          {/* Bottom Console Toolbar */}
-          <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              {WHAT_I_DO.map((item, idx) => (
-                <button
-                  key={item.title}
-                  type="button"
-                  onClick={() => setActiveDisciplineIndex(idx)}
-                  className={`px-3 py-1.5 rounded-full text-[11px] transition-colors cursor-pointer ${
-                    activeDisciplineIndex === idx
-                      ? 'bg-white/15 text-white font-semibold'
-                      : 'text-white/55 hover:text-white'
-                  }`}
-                >
-                  {item.title}
-                </button>
-              ))}
-            </div>
-
-            <SpreadingButton
-              size="sm"
-              onClick={() => onNavigate('projects')}
-              className="shadow-[0_0_25px_rgba(255,255,255,0.18)]"
-            >
-              <span>Explore Projects</span>
-              <span aria-hidden="true">✦</span>
-            </SpreadingButton>
-          </div>
-        </div>
-
-        {/* Capsule Quick-Action Pills Below the Console Box */}
-        <div className="flex flex-wrap items-center justify-center gap-3">
-          <SpreadingButton size="sm" onClick={() => onNavigate('projects')}>
-            Explore Projects
-          </SpreadingButton>
-          <SpreadingButton size="sm" onClick={() => onNavigate('discovery')}>
-            Discover More
-          </SpreadingButton>
-          <SpreadingButton
-            size="sm"
-            href="https://github.com/thecodencoffee"
-          >
-            <OfficialGithubSvg className="w-3.5 h-3.5" />
-            <span>Explore My GitHub</span>
-          </SpreadingButton>
-        </div>
-      </section>
-
-      {/* 2. Featured Projects Row (4-Column Dark Visual Cards Inspired by "Recently viewed" in Reference) */}
-      <section aria-labelledby="featured-projects-title" className="w-full space-y-5">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2
-              id="featured-projects-title"
-              className="text-base sm:text-xl font-bold text-white tracking-tight"
-            >
-              Featured Projects
-            </h2>
-            <p className="text-xs text-white/55 mt-0.5">
-              A selection of projects, experiments, and products I&apos;ve been
-              working on.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('projects')}
-            className="inline-flex items-center gap-1.5 text-xs sm:text-sm text-white/75 hover:text-white transition-colors cursor-pointer shrink-0"
-          >
-            <span>View All Projects</span>
-            <span aria-hidden="true">&rarr;</span>
-          </button>
-        </div>
-
-        {featuredProjects.length === 0 ? (
-          <div className="rounded-2xl bg-[#080808] border border-white/10 p-6 text-xs text-white/60">
-            {githubLoading ? 'Loading projects...' : 'No projects available.'}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full">
-            {featuredProjects.map((project, idx) => (
-              <div
-                key={project.id}
-                onClick={() => onOpenProjectDetail(project.id)}
-                className="group rounded-2xl bg-[#080808] border border-white/10 hover:border-white/30 transition-all overflow-hidden flex flex-col justify-between cursor-pointer"
-              >
-                {/* Top Dark Visual Preview Frame */}
-                <div className="relative h-48 p-5 flex flex-col justify-between overflow-hidden bg-gradient-to-br from-[#121212] via-[#070707] to-[#030303] border-b border-white/10">
-                  {/* Subtle Monochrome Geometric Light Accent Inside Card */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -right-10 -bottom-10 w-40 h-40 rounded-full border border-white/15 bg-gradient-to-tr from-white/10 to-transparent group-hover:scale-110 transition-transform duration-500"
-                  />
-                  {idx % 2 === 1 && (
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute right-4 top-6 w-20 h-32 border-l border-t border-white/10 rotate-12"
-                    />
-                  )}
-
-                  {/* Top Category Tag */}
-                  <div className="relative z-10">
-                    <span className="inline-block rounded-full bg-white/10 px-3 py-1 text-[10px] text-white/80">
-                      {project.categories[0] || 'Software'}
-                    </span>
-                  </div>
-
-                  {/* Project Title & Summary Overlaid in Visual Box */}
-                  <div className="relative z-10 space-y-1.5">
-                    <h3 className="text-base sm:text-lg font-bold text-white tracking-tight truncate">
-                      {project.name}
-                    </h3>
-                    <p className="text-[11px] text-white/60 line-clamp-2 leading-relaxed">
-                      {project.description}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Card Footer Row */}
-                <div className="px-5 py-3.5 flex items-center justify-between gap-2 bg-[#060606]">
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-white truncate">
-                      {project.name}
-                    </div>
-                    <div className="text-[11px] text-white/45 truncate">
-                      {project.technologies.slice(0, 3).join(' · ')}
-                    </div>
-                  </div>
-                  <span
-                    aria-hidden="true"
-                    className="text-white/50 group-hover:text-white transition-colors text-sm"
-                  >
-                    &rarr;
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* 3. About Me (with Exact Rim-Lit Face Silhouette) */}
-      <section
-        aria-labelledby="about-me-title"
-        className="w-full pt-8 border-t border-white/10"
-      >
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-          {/* Left Column: About Me Text Content */}
-          <div className="lg:col-span-7 space-y-5">
-            <h2
-              id="about-me-title"
-              className="text-lg sm:text-2xl font-bold text-white tracking-tight"
-            >
-              About Me
-            </h2>
-            <div className="space-y-4 text-xs sm:text-sm text-white/75 leading-relaxed">
-              <p>
-                I&apos;m an independent developer with a strong interest in
-                technology, AI, and software engineering.
-              </p>
-              <p>
-                I enjoy building websites, developing software applications,
-                experimenting with AI models, integrating APIs, creating
-                automation systems, and designing modern digital experiences.
-              </p>
-              <p>
-                My approach to development revolves around curiosity,
-                experimentation, problem-solving, and continuous learning.
-              </p>
-              <p className="text-white font-semibold">
-                I believe the best way to understand technology is to build with
-                it.
-              </p>
-            </div>
-          </div>
-
-          {/* Right Column: Exact Rim-Lit Face Drawn Live on Scroll Up/Down */}
-          <div className="lg:col-span-5 flex items-center justify-center lg:justify-end">
-            <ScrollDrawnFace />
-          </div>
-        </div>
-      </section>
-
-      {/* 4. What I Do */}
-      <section
-        aria-labelledby="what-i-do-title"
-        className="w-full space-y-5 pt-6 border-t border-white/10"
-      >
-        <h2
-          id="what-i-do-title"
-          className="text-lg sm:text-2xl font-bold text-white tracking-tight"
+        <div
+          ref={stageOverlayRef}
+          className="pointer-events-none fixed inset-0 z-30"
         >
-          What I Do
-        </h2>
+          {/* Layer 0: Animated Concave Curved Mosaic Grid Background behind the untouched 3D Coffee Cup */}
+          <HeroMatrixBackground wrapperRef={heroBgRef} />
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 w-full">
-          {WHAT_I_DO.map((item) => (
+          {/* Layer A: Subtle dark tint behind curved Featured Projects carousel */}
+          <div
+            ref={backdropFadeRef}
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 bg-[#020202] opacity-0"
+          />
+
+          {/* Layer B: Rising Curved White Sheet Curtain (Image 1 → Images 2, 3, 4) */}
+          <div
+            ref={whiteCurtainRef}
+            aria-hidden="true"
+            style={{ transform: 'translate3d(0, 106%, 0)', opacity: 0 }}
+            className="pointer-events-none fixed inset-x-0 -top-10 bottom-0 light-grid-bg overflow-hidden will-change-transform rounded-t-[48%_28px] sm:rounded-t-[50%_38px] shadow-[0_-24px_80px_rgba(255,255,255,0.22)]"
+          >
+            <div className="w-full h-full light-crosshair-overlay opacity-80" />
+          </div>
+
+          {/* Layer C: Dark Curved Perspective Grid World Backdrop (with genuine 3D grid wall layered in CoffeeCup3D) */}
+          <div
+            ref={darkGridRef}
+            aria-hidden="true"
+            style={{ opacity: 0 }}
+            className="pointer-events-none fixed inset-0 dark-grid-bg overflow-hidden"
+          >
+            <div className="dark-grid-plane opacity-40" />
+            <div className="w-full h-full dark-crosshair-overlay opacity-45" />
+          </div>
+
+          {/* Layer D: Unified WebGL 3D Scene (Glossy Cup + Curved Carousel + Hollow White Cup + Rainbow Left Edge + ALL GitHub Repo Cards) */}
+          <CoffeeCup3D
+            scrollProgressRef={scrollProgressRef}
+            projects={featuredProjects}
+            repos={allPublicRepos}
+            onTimelineChange={handleTimelineChange}
+          />
+
+          {/* Left-Edge Minimal Scroll Ruler (Matches Reference Screenshots 1-6) */}
+          <div
+            ref={rulerRef}
+            aria-hidden="true"
+            className="hidden sm:flex pointer-events-none fixed left-4 lg:left-6 top-1/2 -translate-y-1/2 h-[42vh] flex-col justify-between items-start z-40 transition-colors duration-300 text-white/60"
+          >
+            <div className="relative h-full w-3 border-l border-current/25 flex flex-col justify-between">
+              {Array.from({ length: 9 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className={idx % 2 === 0 ? 'w-3 h-px bg-current/45' : 'w-1.5 h-px bg-current/25'}
+                />
+              ))}
+              <div
+                ref={rulerDotRef}
+                className="absolute -left-[2.5px] top-0 w-[5px] h-[5px] rounded-full bg-white transition-colors duration-300"
+              />
+            </div>
             <div
-              key={item.title}
-              className="rounded-2xl bg-[#090909] border border-white/10 p-6 flex flex-col justify-between gap-3"
+              ref={rulerLabelRef}
+              className="absolute left-5 top-1/2 -translate-y-1/2 text-[10px] tracking-[0.2em] font-semibold uppercase whitespace-nowrap"
             >
-              <div className="space-y-2">
-                <h3 className="text-sm sm:text-base font-bold text-white">
-                  {item.title}
-                </h3>
-                <p className="text-xs text-white/65 leading-relaxed">
-                  {item.description}
-                </p>
+              HOME
+            </div>
+          </div>
+
+          {/* Featured Projects Center Hit-Target */}
+          <button
+            ref={hitTargetRef}
+            type="button"
+            aria-label="Open featured project details"
+            onClick={() => {
+              const idx = activeCardIdxRef.current;
+              if (idx >= 0 && idx < featuredProjects.length) {
+                onOpenProjectDetail(featuredProjects[idx].id);
+              }
+            }}
+            className="pointer-events-none fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[60vw] max-w-[680px] h-[44vh] max-h-[400px] bg-transparent cursor-pointer focus-visible:outline-none z-40"
+          />
+
+          {/* Featured Projects Bottom-Left Editorial Caption */}
+          <div
+            ref={captionBoxRef}
+            style={{ opacity: 0 }}
+            className="pointer-events-none fixed left-6 sm:left-14 lg:left-20 bottom-7 sm:bottom-11 lg:bottom-14 z-40 max-w-md sm:max-w-lg space-y-2 will-change-transform"
+          >
+            <div
+              ref={captionMetaRef}
+              className="text-[11px] sm:text-xs text-white/60 tracking-wide"
+            />
+            <h3
+              ref={captionTitleRef}
+              className="text-2xl sm:text-4xl lg:text-5xl font-bold text-white tracking-tight leading-tight drop-shadow-[0_4px_24px_rgba(0,0,0,0.9)]"
+            />
+            <p
+              ref={captionDescRef}
+              className="text-xs sm:text-sm text-white/75 line-clamp-2 leading-relaxed drop-shadow-[0_2px_16px_rgba(0,0,0,0.9)]"
+            />
+            <div
+              ref={captionTagsRef}
+              className="flex flex-wrap items-center gap-1.5 pt-1"
+            />
+          </div>
+
+          {/* Image 2: ABOUT ME (English, Left-Side High-Contrast Black Highlight Blocks over Light Grid) */}
+          <div
+            ref={aboutOverlayRef}
+            style={{ opacity: 0, transform: 'translate3d(0, -50%, 0)' }}
+            className="pointer-events-none fixed left-6 sm:left-16 lg:left-24 top-[52%] z-40 max-w-sm sm:max-w-xl space-y-5 will-change-transform"
+          >
+            <div className="space-y-1.5 text-left">
+              <div className="inline-block bg-[#0a0b0d] text-white px-3 py-1 text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight leading-snug">
+                I&apos;m an independent
+              </div>
+              <br />
+              <div className="inline-block bg-[#0a0b0d] text-white px-3 py-1 text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight leading-snug">
+                developer building AI
+              </div>
+              <br />
+              <div className="inline-block bg-[#0a0b0d] text-white px-3 py-1 text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight leading-snug">
+                &amp; digital experiences.
               </div>
             </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 5. GitHub Overview */}
-      <section
-        aria-labelledby="github-overview-title"
-        className="w-full space-y-6 pt-6 border-t border-white/10"
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h2
-              id="github-overview-title"
-              className="text-lg sm:text-2xl font-bold text-white tracking-tight"
-            >
-              GitHub Overview
-            </h2>
-            <p className="text-xs text-white/60">
-              My development activity, repositories, and open-source
-              experiments.
+            <p className="text-[11px] sm:text-xs text-[#262b33]/75 max-w-xs sm:max-w-sm leading-relaxed text-left">
+              Exploring Artificial Intelligence, software engineering, automation
+              systems, and modern web interfaces built from curiosity.
             </p>
           </div>
-          <SpreadingButton size="sm" href="https://github.com/thecodencoffee">
-            <OfficialGithubSvg className="w-4 h-4" />
-            <span>Explore My GitHub</span>
-          </SpreadingButton>
-        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full">
-          <div className="rounded-2xl bg-[#090909] border border-white/10 p-5 flex items-center gap-3.5 min-w-0">
-            {githubProfile?.avatar_url ? (
-              <img
-                src={githubProfile.avatar_url}
-                alt={githubProfile.login}
-                referrerPolicy="no-referrer"
-                className="w-10 h-10 rounded-full object-cover shrink-0"
-              />
-            ) : (
-              <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center shrink-0">
-                <OfficialGithubSvg className="w-5 h-5" />
+          {/* Images 3 & 4: GITHUB OVERVIEW (Hollow Giant Outline Title + Live Right-Side GitHub Stats) */}
+          <div
+            ref={githubOverlayRef}
+            style={{ opacity: 0 }}
+            className="pointer-events-none fixed inset-0 z-40"
+          >
+            {/* Top-Left Giant Hollow Outlined Title (matches VISION in Image 3) */}
+            <div className="fixed left-6 sm:left-16 lg:left-24 top-20 sm:top-24 text-left">
+              <h2 className="outline-display-text text-5xl sm:text-7xl lg:text-8xl font-bold tracking-tight leading-none select-none">
+                GITHUB
+              </h2>
+              <div className="outline-display-text text-2xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight select-none mt-1">
+                OVERVIEW
               </div>
-            )}
-            <div className="min-w-0">
-              <div className="text-[11px] text-white/50">GitHub profile</div>
-              <div className="text-xs sm:text-sm font-bold text-white truncate">
+            </div>
+
+            {/* Bottom-Left Subtle Caption */}
+            <p className="hidden sm:block fixed left-16 lg:left-24 bottom-12 text-xs text-[#262b33]/70 max-w-xs leading-relaxed text-left">
+              Live GitHub activity, public repositories, and open-source work
+              from {githubProfile?.login || 'thecodencoffee'}.
+            </p>
+
+            {/* Right-Side Live GitHub Stats in High-Contrast Black Highlight Blocks */}
+            <div className="fixed right-6 sm:right-14 lg:right-24 top-1/2 -translate-y-1/2 flex flex-col items-end gap-2 text-right">
+              <div className="inline-block bg-[#0a0b0d] text-white px-3.5 py-1.5 text-base sm:text-xl lg:text-2xl font-bold tracking-tight">
                 {githubProfile?.login || 'thecodencoffee'}
               </div>
+              <div className="inline-block bg-[#0a0b0d] text-white px-3.5 py-1.5 text-sm sm:text-lg lg:text-xl font-bold tracking-tight">
+                {githubLoading ? '...' : `${publicRepoCount} Public Repos`}
+              </div>
+              <div className="inline-block bg-[#0a0b0d] text-white px-3.5 py-1.5 text-sm sm:text-lg lg:text-xl font-bold tracking-tight">
+                {githubLoading ? '...' : `${followersCount} Followers`}
+              </div>
+              <div className="inline-block bg-[#0a0b0d] text-white px-3.5 py-1.5 text-sm sm:text-lg lg:text-xl font-bold tracking-tight">
+                {githubLoading ? '...' : `★ ${totalStars} Total Stars`}
+              </div>
             </div>
           </div>
 
-          <div className="rounded-2xl bg-[#090909] border border-white/10 p-5 flex items-center justify-between">
-            <span className="text-xs text-white/60">Public repositories</span>
-            <span className="text-base sm:text-xl font-bold text-white">
-              {githubLoading
-                ? '...'
-                : githubProfile?.public_repos ?? githubRepos.length}
-            </span>
-          </div>
-
-          <div className="rounded-2xl bg-[#090909] border border-white/10 p-5 flex items-center justify-between">
-            <span className="text-xs text-white/60">Followers</span>
-            <span className="text-base sm:text-xl font-bold text-white">
-              {githubLoading ? '...' : githubProfile?.followers ?? 0}
-            </span>
-          </div>
-
-          <div className="rounded-2xl bg-[#090909] border border-white/10 p-5 flex items-center justify-between">
-            <span className="text-xs text-white/60">Total stars</span>
-            <span className="text-base sm:text-xl font-bold text-white">
-              {githubLoading ? '...' : totalStars}
-            </span>
-          </div>
-        </div>
-
-        {/* Contribution Graph */}
-        <div className="rounded-2xl bg-[#090909] border border-white/10 p-6 space-y-3 w-full">
-          <div className="text-xs text-white/60">Contribution graph</div>
-          <div className="overflow-x-auto pb-1">
-            <div className="flex gap-1.5 min-w-max justify-between w-full">
-              {contributionWeeks.map((week, wIdx) => (
-                <div key={wIdx} className="flex flex-col gap-1.5">
-                  {week.map((day) => {
-                    const bgClass =
-                      day.level === 3
-                        ? 'bg-white'
-                        : day.level === 2
-                        ? 'bg-white/65'
-                        : day.level === 1
-                        ? 'bg-white/35'
-                        : 'bg-white/10';
-                    return (
-                      <div
-                        key={day.date}
-                        title={day.date}
-                        className={`w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full ${bgClass}`}
-                      />
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Recently Updated Repositories */}
-        <div className="space-y-3 w-full">
-          <h3 className="text-xs sm:text-sm font-bold text-white/80">
-            Recently updated repositories
-          </h3>
-          {recentRepos.length === 0 ? (
-            <div className="rounded-2xl bg-[#090909] border border-white/10 p-5 text-xs text-white/55">
-              {githubLoading
-                ? 'Fetching recently updated public repositories...'
-                : 'No public repositories found.'}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full">
-              {recentRepos.map((repo) => (
-                <a
-                  key={repo.id}
-                  href={repo.html_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="rounded-2xl bg-[#090909] border border-white/10 hover:border-white/30 transition-colors p-5 flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-1.5">
-                    <div className="text-xs sm:text-sm font-bold text-white truncate">
-                      {repo.name}
-                    </div>
-                    <p className="text-xs text-white/60 line-clamp-2">
-                      {repo.description || 'Public GitHub repository.'}
-                    </p>
-                  </div>
-                  <div className="text-[11px] text-white/45">
-                    {repo.language || 'Code'} · ★ {repo.stargazers_count} ·{' '}
-                    {new Date(repo.updated_at).toLocaleDateString()}
-                  </div>
-                </a>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* 6. Technologies & Tools */}
-      <section
-        aria-labelledby="tech-tools-title"
-        className="w-full space-y-4 pt-6 border-t border-white/10"
-      >
-        <div className="space-y-1">
-          <h2
-            id="tech-tools-title"
-            className="text-lg sm:text-2xl font-bold text-white tracking-tight"
-          >
-            Technologies &amp; Tools
-          </h2>
-          <p className="text-xs text-white/60">
-            Technologies I work with and explore.
-          </p>
-        </div>
-
-        <p className="text-xs sm:text-sm text-white/90 leading-relaxed">
-          {TECHNOLOGIES_AND_TOOLS.join(' · ')}
-        </p>
-      </section>
-
-      {/* 7. Currently Exploring */}
-      <section
-        aria-labelledby="home-exploring-title"
-        className="w-full space-y-5 pt-6 border-t border-white/10"
-      >
-        <h2
-          id="home-exploring-title"
-          className="text-lg sm:text-2xl font-bold text-white tracking-tight"
-        >
-          Currently Exploring
-        </h2>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 w-full">
-          {exploringEntries.map((entry) => (
-            <div
-              key={entry.id}
-              className="rounded-2xl bg-[#090909] border border-white/10 p-5 flex items-center justify-between gap-3"
-            >
-              <span className="text-xs sm:text-sm text-white font-medium">
-                {entry.title}
-              </span>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 8. Let's Build Something Interesting. */}
-      <section
-        aria-labelledby="home-cta-title"
-        className="w-full space-y-5 pt-6 border-t border-white/10"
-      >
-        <div className="space-y-2">
-          <h2
-            id="home-cta-title"
-            className="text-xl sm:text-3xl font-bold text-white tracking-tight"
-          >
-            Let&apos;s Build Something Interesting.
-          </h2>
-          <p className="text-xs sm:text-sm text-white/75 leading-relaxed">
-            Have an interesting idea, a project to discuss, or something worth
-            exploring?
-          </p>
-          <p className="text-xs sm:text-sm text-white/65 leading-relaxed">
-            I&apos;m always interested in discovering new possibilities through
-            technology.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <SpreadingButton
-            size="md"
+          {/* Screenshot 3: Left-Side Clickable Repo Hit-Target (opens real GitHub repo URL) */}
+          <a
+            ref={repoHitLinkRef}
             href="https://github.com/thecodencoffee"
-            ariaLabel="GitHub"
-          >
-            <OfficialGithubSvg className="w-4 h-4" />
-            <span>GitHub</span>
-          </SpreadingButton>
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open GitHub repository"
+            className="pointer-events-none fixed left-[2%] top-1/2 -translate-y-1/2 w-[58vw] max-w-[780px] h-[72vh] bg-transparent cursor-pointer z-40"
+          />
 
-          <SpreadingButton
-            size="md"
-            href="https://instagram.com/_codencoffee_"
-            ariaLabel="Instagram"
+          {/* Right-Side Editorial GitHub Repository Column (strictly left of upcoming card — ZERO overlap!) */}
+          <div
+            ref={repoInfoRef}
+            style={{ opacity: 0, transform: 'translate3d(0, 16px, 0)' }}
+            className="pointer-events-none fixed inset-x-6 bottom-8 top-auto sm:inset-x-auto sm:left-[60%] sm:right-[15.5%] sm:top-0 sm:bottom-0 z-40 flex flex-col justify-end sm:justify-between sm:pt-[25vh] sm:pb-[13vh] will-change-transform"
           >
-            <OfficialInstagramSvg className="w-4 h-4" />
-            <span>Instagram</span>
-          </SpreadingButton>
+            {/* Top Stacked Emblem Badge aligned cleanly inside the safe column (never touches upcoming right card!) */}
+            <div className="hidden sm:flex flex-col items-start text-left drop-shadow-[0_2px_18px_rgba(0,0,0,0.85)]">
+              <span className="text-[11px] tracking-[0.22em] font-semibold uppercase text-white/90 leading-none">
+                PUBLIC REPO
+              </span>
+              <div
+                ref={repoBadgeRef}
+                className="mt-1.5 text-2xl lg:text-3xl font-black tracking-tight uppercase text-white leading-none"
+              >
+                GITHUB
+              </div>
+            </div>
 
-          <SpreadingButton
-            size="md"
-            href="mailto:thekylex25@gmail.com"
-            ariaLabel="Email thekylex25@gmail.com"
-          >
-            <OfficialEmailSvg className="w-4 h-4" />
-            <span>Email</span>
-          </SpreadingButton>
+            {/* Middle Title & Clean Readable Description */}
+            <div className="space-y-3 sm:space-y-4 text-left max-w-sm lg:max-w-md drop-shadow-[0_2px_18px_rgba(0,0,0,0.85)]">
+              <h3
+                ref={repoNameRef}
+                className="text-2xl sm:text-3xl lg:text-[30px] xl:text-[34px] font-normal text-white tracking-tight leading-snug break-words"
+              />
+              <p
+                ref={repoDescRef}
+                className="text-xs sm:text-[13px] lg:text-[14px] text-white/90 leading-[1.72] line-clamp-4"
+              />
+            </div>
+
+            {/* Lower Muted Secondary Metadata Block + Clean Link */}
+            <div className="mt-4 sm:mt-0 space-y-2.5 text-left max-w-xs drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)]">
+              <div
+                ref={repoMetaRef}
+                className="text-[10px] sm:text-[11px] text-white/60 leading-[1.62]"
+              />
+              <a
+                ref={repoLinkRef}
+                href="https://github.com/thecodencoffee"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-medium text-white hover:text-white/80 border-b border-white/40 hover:border-white pb-0.5 transition-colors"
+              >
+                <span>View Repository</span>
+                <span aria-hidden="true">&rarr;</span>
+              </a>
+            </div>
+          </div>
         </div>
       </section>
     </div>

@@ -5,6 +5,7 @@ interface SpreadingButtonProps {
   onClick?: () => void;
   href?: string;
   active?: boolean;
+  inverted?: boolean;
   className?: string;
   size?: 'sm' | 'md' | 'lg';
   ariaLabel?: string;
@@ -16,6 +17,7 @@ export const SpreadingButton: React.FC<SpreadingButtonProps> = ({
   onClick,
   href,
   active = false,
+  inverted = false,
   className = '',
   size = 'md',
   ariaLabel,
@@ -71,10 +73,14 @@ export const SpreadingButton: React.FC<SpreadingButtonProps> = ({
 
   const isFilled = active || isHovered;
 
-  const sharedClassName = `group relative inline-flex items-center justify-center gap-2.5 rounded-full overflow-hidden border transition-colors duration-300 select-none cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-    isFilled
-      ? 'border-white text-black'
-      : 'bg-[#050505] border-white/30 text-white hover:border-white'
+  const sharedClassName = `group relative inline-flex items-center justify-center gap-2.5 rounded-full overflow-hidden border transition-colors duration-300 select-none cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 ${
+    inverted
+      ? isFilled
+        ? 'border-[#0a0b0d] text-white focus-visible:ring-[#0a0b0d]'
+        : 'bg-transparent border-black/30 text-[#0a0b0d] hover:border-[#0a0b0d] focus-visible:ring-[#0a0b0d]'
+      : isFilled
+      ? 'border-white text-black focus-visible:ring-white'
+      : 'bg-[#050505] border-white/30 text-white hover:border-white focus-visible:ring-white'
   } ${sizeClasses} ${className}`;
 
   const innerContent = (
@@ -85,13 +91,19 @@ export const SpreadingButton: React.FC<SpreadingButtonProps> = ({
           left: `${coords.x}%`,
           top: `${coords.y}%`,
         }}
-        className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-[250%] pb-[250%] rounded-full bg-white transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
-          isFilled ? 'scale-100' : 'scale-0'
-        }`}
+        className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-[250%] pb-[250%] rounded-full transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
+          inverted ? 'bg-[#0a0b0d]' : 'bg-white'
+        } ${isFilled ? 'scale-100' : 'scale-0'}`}
       />
       <span
         className={`relative z-10 inline-flex items-center justify-center gap-2 font-medium tracking-tight transition-colors duration-300 ${
-          isFilled ? 'text-black' : 'text-white group-hover:text-black'
+          inverted
+            ? isFilled
+              ? 'text-white'
+              : 'text-[#0a0b0d] group-hover:text-white'
+            : isFilled
+            ? 'text-black'
+            : 'text-white group-hover:text-black'
         }`}
       >
         {children}

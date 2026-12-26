@@ -17,7 +17,7 @@ export const MessyWhiteFlow: React.FC<MessyWhiteFlowProps> = ({ page }) => {
     <div
       key={`horizon-arc-${page}`}
       aria-hidden="true"
-      className="messy-white-flow-root pointer-events-none absolute inset-x-0 top-0 h-[760px] overflow-hidden z-0 select-none"
+      className="messy-white-flow-root pointer-events-none absolute inset-x-0 top-0 h-[760px] overflow-x-clip z-0 select-none"
     >
       {/* Subtle radial atmospheric backlight behind the horizon crest */}
       <div

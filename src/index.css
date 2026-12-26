@@ -15,7 +15,7 @@
   body {
     background-color: #020202;
     color: #ffffff;
-    overflow-x: hidden;
+    overflow-x: clip;
     -webkit-tap-highlight-color: transparent;
   }
 }
@@ -126,3 +126,70 @@
   stroke-dashoffset: 200;
   animation: liquidDripExtend 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+.light-grid-bg {
+  background-color: #d2d7dc;
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.065) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.065) 1px, transparent 1px),
+    radial-gradient(circle at 50% 48%, rgba(226, 230, 234, 0.55) 0%, rgba(206, 211, 217, 0.65) 68%, rgba(178, 185, 193, 0.85) 100%);
+  background-size: 38px 38px, 38px 38px, 100% 100%;
+}
+
+.light-crosshair-overlay {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='190' height='190' viewBox='0 0 190 190'%3E%3Cpath d='M95 87v16M87 95h16' stroke='rgba(20,24,30,0.34)' stroke-width='1.15' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size: 190px 190px;
+}
+
+.dark-grid-bg {
+  background-color: #060708;
+  background-image:
+    radial-gradient(ellipse 95% 85% at 50% 50%, rgba(28, 30, 34, 0.34) 0%, rgba(6, 7, 8, 0.94) 80%);
+}
+
+.dark-grid-plane {
+  position: absolute;
+  inset: -12% -10%;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.075) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.075) 1px, transparent 1px);
+  background-size: 46px 46px;
+  transform: perspective(680px) rotateX(0deg) scale(1.06);
+}
+
+.dark-crosshair-overlay {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='184' height='184' viewBox='0 0 184 184'%3E%3Cpath d='M92 84v16M84 92h16' stroke='rgba(255,255,255,0.48)' stroke-width='1.2' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size: 184px 184px;
+}
+
+.outline-display-text {
+  color: transparent;
+  -webkit-text-stroke: 1.5px rgba(17, 20, 26, 0.85);
+}
+
+@media (min-width: 640px) {
+  .outline-display-text {
+    -webkit-text-stroke: 2px rgba(17, 20, 26, 0.88);
+  }
+}
+
+.news-grid-bg {
+  background-color: #050608;
+  background-image:
+    radial-gradient(ellipse 68% 58% at 50% 42%, rgba(36, 48, 86, 0.28) 0%, rgba(12, 16, 28, 0.22) 48%, rgba(4, 5, 7, 0.96) 100%),
+    radial-gradient(circle at 20% 24%, rgba(56, 78, 128, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 82% 70%, rgba(62, 74, 108, 0.12) 0%, transparent 48%);
+}
+
+.news-grid-lines {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.048) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.048) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.news-crosshair-overlay {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'%3E%3Cpath d='M100 92v16M92 100h16' stroke='rgba(255,255,255,0.28)' stroke-width='1.15' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size: 200px 200px;
+}
+

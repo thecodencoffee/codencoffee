@@ -8,11 +8,12 @@ import { Analytics } from '@vercel/analytics/react';
 import { SpreadingButton } from './components/SpreadingButton';
 import { BlueRobotSkeleton } from './components/BlueRobotSkeleton';
 import { HomePage } from './components/HomePage';
+import { NewsPage } from './components/NewsPage';
 import { DiscoveryPage } from './components/DiscoveryPage';
 import { ProjectsPage } from './components/ProjectsPage';
+import { HeroMatrixBackground } from './components/HeroMatrixBackground';
 import { MessyWhiteFlow } from './components/MessyWhiteFlow';
 import { SocialDotOrb } from './components/SocialDotOrb';
-import { HomeCursorBuilder } from './components/HomeCursorBuilder';
 import {
   DiscordRedirectPayload,
   DiscordVerificationView,
@@ -30,6 +31,7 @@ import {
 } from './services/github';
 import {
   ExploringEntry,
+  GitHubPublicEvent,
   GitHubPublicRepo,
   GitHubUserProfile,
   PageKey,
@@ -100,7 +102,7 @@ const STORAGE_KEYS = {
   ACTIVE_PAGE: 'codencoffee_active_page_v1',
 };
 
-const VALID_PAGES: PageKey[] = ['home', 'discovery', 'projects', 'social'];
+const VALID_PAGES: PageKey[] = ['home', 'news', 'discovery', 'projects', 'social'];
 
 function readInitialDiscordRedirect(): DiscordRedirectPayload | null {
   if (typeof window === 'undefined') return null;
@@ -150,16 +152,8 @@ export default function App() {
     return 'home';
   });
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [isHomeCursorBuilding, setIsHomeCursorBuilding] = useState<boolean>(
-    () => !discordRedirect
-  );
-  const [cursorBuildOrigin, setCursorBuildOrigin] = useState<{
-    x: number;
-    y: number;
-  } | null>(null);
-  const [cursorBuildNonce, setCursorBuildNonce] = useState<number>(0);
-  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [navTheme, setNavTheme] = useState<'dark' | 'light'>('dark');
 
   const initialGitHubCache = React.useMemo(() => readCachedGitHubData(), []);
   const [githubProfile, setGithubProfile] = useState<GitHubUserProfile | null>(
@@ -167,6 +161,9 @@ export default function App() {
   );
   const [githubRepos, setGithubRepos] = useState<GitHubPublicRepo[]>(
     () => initialGitHubCache?.repos ?? []
+  );
+  const [githubEvents, setGithubEvents] = useState<GitHubPublicEvent[]>(
+    () => initialGitHubCache?.events ?? []
   );
   const [totalStars, setTotalStars] = useState<number>(
     () => initialGitHubCache?.totalStars ?? 0
@@ -216,9 +213,15 @@ export default function App() {
       setGithubLoading(true);
     }
     const result = await fetchGitHubPublicData();
-    if (result.profile || result.repos.length > 0 || !silent) {
+    if (
+      result.profile ||
+      result.repos.length > 0 ||
+      result.events.length > 0 ||
+      !silent
+    ) {
       setGithubProfile(result.profile);
       setGithubRepos(result.repos);
+      setGithubEvents(result.events);
       setTotalStars(result.totalStars);
       setGithubError(result.error);
     }
@@ -273,7 +276,7 @@ export default function App() {
     (nextPage: PageKey) => {
       setMobileMenuOpen(false);
       setDiscordRedirect(null);
-      setIsHomeCursorBuilding(false);
+      if (nextPage !== 'home') setNavTheme('dark');
       setIsLoading(true);
       setActivePage(nextPage);
       loadGitHubData(true);
@@ -298,34 +301,16 @@ export default function App() {
     );
   };
 
-  // Track cursor coordinates while on Discord verification so continuing immediately spawns cursors from the user's pointer
-  useEffect(() => {
-    if (!discordRedirect) return;
-    const handleTrackPointer = (e: MouseEvent | PointerEvent) => {
-      if (e.clientX > 0 || e.clientY > 0) {
-        lastPointerRef.current = { x: e.clientX, y: e.clientY };
-      }
-    };
-    window.addEventListener('pointermove', handleTrackPointer, { passive: true });
-    window.addEventListener('pointerdown', handleTrackPointer, { passive: true });
-    return () => {
-      window.removeEventListener('pointermove', handleTrackPointer);
-      window.removeEventListener('pointerdown', handleTrackPointer);
-    };
-  }, [discordRedirect]);
-
   const handleContinueFromDiscord = useCallback(() => {
     setDiscordRedirect(null);
     setActivePage('home');
     setIsLoading(false);
-    setCursorBuildOrigin(lastPointerRef.current);
-    setCursorBuildNonce((n) => n + 1);
-    setIsHomeCursorBuilding(true);
     window.scrollTo(0, 0);
   }, []);
 
   const navItems: { key: PageKey; label: string }[] = [
     { key: 'home', label: 'Home' },
+    { key: 'news', label: 'News' },
     { key: 'discovery', label: 'Discovery' },
     { key: 'projects', label: 'Projects' },
     { key: 'social', label: 'Social' },
@@ -336,28 +321,28 @@ export default function App() {
       ref={appRootRef}
       className="min-h-screen w-full bg-[#020202] text-white flex flex-col selection:bg-white selection:text-black relative"
     >
-      {isHomeCursorBuilding && (
-        <HomeCursorBuilder
-          key={`scratch-builder-${activePage}-${cursorBuildNonce}`}
-          rootRef={appRootRef}
-          reposCount={githubRepos.length}
-          initialPointer={cursorBuildOrigin}
-          onComplete={() => {
-            setIsHomeCursorBuilding(false);
-            setCursorBuildOrigin(null);
-          }}
-        />
-      )}
       {/* Full-Width Top Navigation Inspired by Reference Layout (Top-Left Logo + Centered Links + Right Icon) */}
-      <header className="relative z-20 w-full px-4 sm:px-8 lg:px-12 pt-5 sm:pt-7 flex items-center justify-between gap-4">
+      <header
+        className={`fixed top-0 inset-x-0 z-50 w-full bg-transparent px-4 sm:px-8 lg:px-12 pt-5 sm:pt-7 flex items-center justify-between gap-4 transition-colors duration-300 ${
+          navTheme === 'light' && activePage === 'home' ? 'text-[#0a0b0d]' : 'text-white'
+        }`}
+      >
         {/* Zone 1: Top-Left codencoffee Logo */}
         <button
           type="button"
           onClick={() => navigateTo('home')}
           aria-label="codencoffee Home"
-          className="inline-flex items-center gap-2.5 text-left text-white hover:text-white/85 transition-colors cursor-pointer shrink-0 w-fit focus-visible:outline-none"
+          className={`inline-flex items-center gap-2.5 text-left transition-colors cursor-pointer shrink-0 w-fit focus-visible:outline-none ${
+            navTheme === 'light' && activePage === 'home'
+              ? 'text-[#0a0b0d] hover:text-black/75'
+              : 'text-white hover:text-white/85'
+          }`}
         >
-          <CodeNCoffeeLogoSvg className="w-7 h-7 text-white shrink-0" />
+          <CodeNCoffeeLogoSvg
+            className={`w-7 h-7 shrink-0 ${
+              navTheme === 'light' && activePage === 'home' ? 'text-[#0a0b0d]' : 'text-white'
+            }`}
+          />
           <span className="text-sm sm:text-base font-bold tracking-tight whitespace-nowrap">
             codencoffee
           </span>
@@ -368,17 +353,22 @@ export default function App() {
           aria-label="Primary pages"
           className="hidden sm:flex items-center justify-center gap-2 md:gap-4"
         >
-          {navItems.map((item) => (
-            <SpreadingButton
-              key={item.key}
-              size="sm"
-              active={activePage === item.key}
-              onClick={() => navigateTo(item.key)}
-              className="!border-transparent !bg-transparent"
-            >
-              {item.label}
-            </SpreadingButton>
-          ))}
+          {navItems.map((item) => {
+            const isLightNav = navTheme === 'light' && activePage === 'home';
+            const isActive = activePage === item.key;
+            return (
+              <SpreadingButton
+                key={item.key}
+                size="sm"
+                active={isActive}
+                inverted={isLightNav}
+                onClick={() => navigateTo(item.key)}
+                className="!border-transparent !bg-transparent"
+              >
+                {item.label}
+              </SpreadingButton>
+            );
+          })}
         </nav>
 
         {/* Zone 3: Minimal Top-Right GitHub Icon Action */}
@@ -388,7 +378,11 @@ export default function App() {
             target="_blank"
             rel="noopener noreferrer"
             aria-label="GitHub"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition-colors"
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
+              navTheme === 'light' && activePage === 'home'
+                ? 'text-[#0a0b0d]/80 hover:text-[#0a0b0d] hover:bg-black/10'
+                : 'text-white/75 hover:text-white hover:bg-white/10'
+            }`}
           >
             <OfficialGithubSvg className="w-4 h-4" />
           </a>
@@ -396,7 +390,15 @@ export default function App() {
       </header>
 
       {/* Full-Width Edge-to-Edge Main Content Viewport */}
-      <main className="relative flex-1 w-full px-4 sm:px-8 lg:px-12 py-8 sm:py-12 flex flex-col overflow-hidden">
+      <main
+        className={`relative flex-1 w-full flex flex-col overflow-x-clip ${
+          activePage === 'home'
+            ? 'px-0 py-0'
+            : activePage === 'news'
+            ? 'px-0 pt-24 sm:pt-28 pb-8 sm:pb-12'
+            : 'px-4 sm:px-8 lg:px-12 pt-24 sm:pt-28 pb-8 sm:pb-12'
+        }`}
+      >
         {discordRedirect ? (
           <div className="relative z-10 w-full">
             <DiscordVerificationView
@@ -410,13 +412,20 @@ export default function App() {
           </div>
         ) : (
           <>
+            {/* Animated concave curved mosaic grid background across Discovery, Projects, and Social (Home manages its own scroll-fade instance; News keeps its dedicated grid) */}
+            {activePage !== 'home' && activePage !== 'news' && (
+              <HeroMatrixBackground />
+            )}
             {/* Real-time pure white horizon arc on Home, Discovery, and Projects */}
-            {activePage !== 'social' && <MessyWhiteFlow page={activePage} />}
-            <div className="relative z-10 w-full transition-opacity duration-300 ease-out opacity-100">
+            {activePage !== 'social' && activePage !== 'news' && (
+              <MessyWhiteFlow page={activePage} />
+            )}
+            <div className="relative w-full transition-opacity duration-300 ease-out opacity-100">
               {activePage === 'home' && (
                 <HomePage
                   onNavigate={navigateTo}
                   onOpenProjectDetail={handleOpenProjectDetailFromHome}
+                  onNavThemeChange={setNavTheme}
                   projects={allProjects}
                   githubProfile={githubProfile}
                   githubRepos={githubRepos}
@@ -426,28 +435,42 @@ export default function App() {
                 />
               )}
 
-              {activePage === 'discovery' && (
-                <DiscoveryPage
-                  exploringEntries={exploringEntries}
-                  onUpdateExploring={handleUpdateExploring}
-                />
-              )}
-
-              {activePage === 'projects' && (
-                <ProjectsPage
-                  projects={allProjects}
-                  selectedProjectId={selectedProjectId}
-                  onSelectProject={setSelectedProjectId}
+              {activePage === 'news' && (
+                <NewsPage
+                  githubEvents={githubEvents}
                   githubRepos={githubRepos}
                   githubLoading={githubLoading}
                   githubError={githubError}
+                  onRefresh={() => loadGitHubData(false)}
                 />
+              )}
+
+              {activePage === 'discovery' && (
+                <div className="relative z-10 w-full">
+                  <DiscoveryPage
+                    exploringEntries={exploringEntries}
+                    onUpdateExploring={handleUpdateExploring}
+                  />
+                </div>
+              )}
+
+              {activePage === 'projects' && (
+                <div className="relative z-10 w-full">
+                  <ProjectsPage
+                    projects={allProjects}
+                    selectedProjectId={selectedProjectId}
+                    onSelectProject={setSelectedProjectId}
+                    githubRepos={githubRepos}
+                    githubLoading={githubLoading}
+                    githubError={githubError}
+                  />
+                </div>
               )}
 
               {activePage === 'social' && (
                 <section
                   aria-label="Social"
-                  className="relative w-full py-4 sm:py-8 flex flex-col items-center justify-center"
+                  className="relative z-10 w-full py-4 sm:py-8 flex flex-col items-center justify-center"
                 >
                   {/* 3-Column Network Layout: Left Instagram Node | Center 3D Animated Dot Orb | Right GitHub Node */}
                   <div className="relative w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 items-center gap-6 lg:gap-4">
@@ -524,7 +547,7 @@ export default function App() {
       </main>
 
       {/* Official Global Footer on Every Page */}
-      <footer className="w-full px-4 sm:px-8 lg:px-12 pt-12 pb-10 mt-16 border-t border-white/10 bg-[#020202]">
+      <footer className={`relative z-40 w-full px-4 sm:px-8 lg:px-12 pt-12 pb-10 border-t border-white/10 bg-[#020202] ${activePage === 'home' ? 'mt-0' : 'mt-16'}`}>
         <div className="w-full space-y-10">
           {/* Top Professional Grid: Big Brand + Structured Page Links + Social Links */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start">

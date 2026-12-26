@@ -54,17 +54,34 @@ export default async function handler(req, res) {
       profileData = await profileRes.json();
     }
 
-    const reposRes = await fetch(
-      `https://api.github.com/users/${encodeURIComponent(
-        targetUsername
-      )}/repos?type=public&sort=updated&per_page=100`,
-      { headers }
-    );
+    const [reposRes, eventsRes] = await Promise.all([
+      fetch(
+        `https://api.github.com/users/${encodeURIComponent(
+          targetUsername
+        )}/repos?type=public&sort=updated&per_page=100`,
+        { headers }
+      ),
+      fetch(
+        `https://api.github.com/users/${encodeURIComponent(
+          targetUsername
+        )}/events/public?per_page=100`,
+        { headers }
+      ),
+    ]);
+
+    let publicEvents = [];
+    if (eventsRes.ok) {
+      const rawEvents = await eventsRes.json();
+      if (Array.isArray(rawEvents)) {
+        publicEvents = rawEvents.filter((ev) => ev && ev.public !== false);
+      }
+    }
 
     if (!reposRes.ok) {
       return res.status(200).json({
         profile: profileData,
         repos: [],
+        events: publicEvents,
         totalStars: 0,
         error: `Failed to fetch repositories (${reposRes.status})`,
       });
@@ -86,6 +103,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       profile: profileData,
       repos: publicRepos,
+      events: publicEvents,
       totalStars,
       error: null,
     });
