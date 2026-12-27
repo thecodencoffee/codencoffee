@@ -208,7 +208,14 @@ export default function App() {
     }
   }, [activePage]);
 
-  const loadGitHubData = useCallback(async (silent = false) => {
+  const lastGitHubFetchRef = useRef<number>(0);
+
+  const loadGitHubData = useCallback(async (silent = false, force = false) => {
+    const now = Date.now();
+    if (!force && silent && now - lastGitHubFetchRef.current < 60_000) {
+      return;
+    }
+    lastGitHubFetchRef.current = now;
     if (!silent) {
       setGithubLoading(true);
     }
@@ -230,21 +237,21 @@ export default function App() {
     }
   }, []);
 
-  // Initial fetch (silent if cached repos are already hydrated) + background polling every 30s + window focus & visibility auto-refresh
+  // Initial fetch (silent if cached repos are already hydrated) + gentle 5-minute refresh & 60s-throttled focus refresh
   useEffect(() => {
-    loadGitHubData(Boolean(initialGitHubCache && initialGitHubCache.repos.length > 0));
+    loadGitHubData(Boolean(initialGitHubCache && initialGitHubCache.repos.length > 0), true);
 
     const intervalId = window.setInterval(() => {
-      loadGitHubData(true);
-    }, 30000);
+      loadGitHubData(true, false);
+    }, 300_000);
 
     const handleFocus = () => {
-      loadGitHubData(true);
+      loadGitHubData(true, false);
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        loadGitHubData(true);
+        loadGitHubData(true, false);
       }
     };
 
@@ -441,7 +448,7 @@ export default function App() {
                   githubRepos={githubRepos}
                   githubLoading={githubLoading}
                   githubError={githubError}
-                  onRefresh={() => loadGitHubData(false)}
+                  onRefresh={() => loadGitHubData(false, true)}
                 />
               )}
 

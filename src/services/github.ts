@@ -79,6 +79,8 @@ export function writeCachedGitHubData(data: GitHubPublicDataResult): void {
  * Uses server-side /api/github proxy first (for Vercel private GITHUB_TOKEN Secret),
  * then falls back to parallel direct GitHub REST API requests.
  */
+let proxyUnavailable = false;
+
 export async function fetchGitHubPublicData(): Promise<GitHubPublicDataResult> {
   const envToken =
     (typeof import.meta !== 'undefined' &&
@@ -97,37 +99,42 @@ export async function fetchGitHubPublicData(): Promise<GitHubPublicDataResult> {
 
   try {
     // 1. Check server-side /api/github route first (uses private GITHUB_TOKEN Secret on Vercel)
-    try {
-      const proxyRes = await fetch('/api/github', { cache: 'no-store' });
-      const contentType = proxyRes.headers.get('content-type') || '';
-      if (proxyRes.ok && contentType.includes('application/json')) {
-        const proxyJson = await proxyRes.json();
-        if (proxyJson && (proxyJson.profile || Array.isArray(proxyJson.repos))) {
-          const publicOnly = (Array.isArray(proxyJson.repos) ? proxyJson.repos : []).filter(
-            (r: GitHubPublicRepo) => r.private === false && r.visibility !== 'private'
-          );
-          const publicEvents = (Array.isArray(proxyJson.events) ? proxyJson.events : []).filter(
-            (ev: GitHubPublicEvent) => ev && ev.public !== false
-          );
-          const proxyResult: GitHubPublicDataResult = {
-            profile: proxyJson.profile || null,
-            repos: publicOnly,
-            events: publicEvents,
-            totalStars:
-              typeof proxyJson.totalStars === 'number'
-                ? proxyJson.totalStars
-                : publicOnly.reduce(
-                    (acc: number, r: GitHubPublicRepo) => acc + (r.stargazers_count || 0),
-                    0
-                  ),
-            error: proxyJson.error || null,
-          };
-          writeCachedGitHubData(proxyResult);
-          return proxyResult;
+    if (!proxyUnavailable) {
+      try {
+        const proxyRes = await fetch('/api/github', { cache: 'no-store' });
+        const contentType = proxyRes.headers.get('content-type') || '';
+        if (proxyRes.status === 404 || !contentType.includes('application/json')) {
+          proxyUnavailable = true;
+        } else if (proxyRes.ok) {
+          const proxyJson = await proxyRes.json();
+          if (proxyJson && (proxyJson.profile || Array.isArray(proxyJson.repos))) {
+            const publicOnly = (Array.isArray(proxyJson.repos) ? proxyJson.repos : []).filter(
+              (r: GitHubPublicRepo) => r.private === false && r.visibility !== 'private'
+            );
+            const publicEvents = (Array.isArray(proxyJson.events) ? proxyJson.events : []).filter(
+              (ev: GitHubPublicEvent) => ev && ev.public !== false
+            );
+            const proxyResult: GitHubPublicDataResult = {
+              profile: proxyJson.profile || null,
+              repos: publicOnly,
+              events: publicEvents,
+              totalStars:
+                typeof proxyJson.totalStars === 'number'
+                  ? proxyJson.totalStars
+                  : publicOnly.reduce(
+                      (acc: number, r: GitHubPublicRepo) => acc + (r.stargazers_count || 0),
+                      0
+                    ),
+              error: proxyJson.error || null,
+            };
+            writeCachedGitHubData(proxyResult);
+            return proxyResult;
+          }
         }
+      } catch {
+        proxyUnavailable = true;
+        // Fall back to direct GitHub REST API below when running without serverless route
       }
-    } catch {
-      // Fall back to direct GitHub REST API below when running without serverless route
     }
 
     let targetUsername = DEFAULT_GITHUB_USERNAME;

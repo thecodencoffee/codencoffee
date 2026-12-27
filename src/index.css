@@ -193,3 +193,18 @@
   background-size: 200px 200px;
 }
 
+.hero-brand-glitch {
+  text-shadow: none;
+}
+
+.works-display-font {
+  font-family: 'Archivo', 'Helvetica Neue', Arial, sans-serif !important;
+  font-weight: 900 !important;
+  font-style: normal !important;
+  letter-spacing: -0.03em !important;
+}
+
+.works-stage-tilt {
+  transform: translate3d(0, -50%, 0) perspective(1150px) rotateX(4deg) rotateZ(-9.5deg) skewX(-5deg);
+  transform-origin: center center;
+}

@@ -40,6 +40,9 @@ export const HomePage: React.FC<HomePageProps> = ({
   const stageOverlayRef = useRef<HTMLDivElement | null>(null);
   const backdropFadeRef = useRef<HTMLDivElement | null>(null);
   const heroBgRef = useRef<HTMLDivElement | null>(null);
+  const heroGlitchRef = useRef<number>(1);
+  const heroPalettePhaseRef = useRef<number>(0);
+  const worksIntroRef = useRef<number>(0);
 
   // Light rising curtain & dark curved grid backgrounds
   const whiteCurtainRef = useRef<HTMLDivElement | null>(null);
@@ -266,17 +269,28 @@ export const HomePage: React.FC<HomePageProps> = ({
           overlay.style.opacity = exitFade.toFixed(3);
         }
 
-        // Fade animated Hero concave mosaic grid smoothly out as Featured Projects arrive
+        // Enable full-intensity mood-cycling mosaic STRICTLY on the top Home hero
+        const topHeroActive = 1 - smoothstep(p, 0.022, 0.052);
+        heroGlitchRef.current = topHeroActive;
+
+        // Dedicated WORKS halftone intro beat (strictly Home page, right before Featured Projects cards!)
+        // Wordmark & real chromatic glass refraction are rendered pixel-locked inside CoffeeCup3D WebGL
+        const worksIn = smoothstep(p, 0.032, 0.068);
+        const worksOut = smoothstep(p, 0.118, 0.152);
+        worksIntroRef.current = worksIn * (1 - worksOut);
+
+        // Keep animated concave mosaic grid visible behind HOME + WORKS, pause under the light curtain, and bring it back behind REPOS
         if (heroBgRef.current) {
-          const heroOut = 1 - smoothstep(p, 0.04, 0.14);
-          heroBgRef.current.style.opacity = heroOut.toFixed(3);
+          const heroEarly = 1 - smoothstep(p, 0.26, 0.30);
+          const heroLate = smoothstep(p, 0.56, 0.62) * (1 - smoothstep(p, 0.96, 0.996));
+          heroBgRef.current.style.opacity = Math.max(heroEarly, heroLate).toFixed(3);
         }
 
-        // Subtle dark tint behind Featured Projects curved carousel
+        // Ultra-subtle vignette tint behind Featured Projects curved carousel so animated mosaic grid shines clearly
         if (backdropFadeRef.current) {
-          const enterTint = smoothstep(p, 0.04, 0.09);
+          const enterTint = smoothstep(p, 0.115, 0.16);
           const leaveTint = 1 - smoothstep(p, 0.24, 0.28);
-          backdropFadeRef.current.style.opacity = (enterTint * leaveTint * 0.65).toFixed(3);
+          backdropFadeRef.current.style.opacity = (enterTint * leaveTint * 0.18).toFixed(3);
         }
 
         // Rising Curved White Sheet Curtain (stays subtly behind the slanted white edges of the zoom portal!)
@@ -358,8 +372,15 @@ export const HomePage: React.FC<HomePageProps> = ({
           ref={stageOverlayRef}
           className="pointer-events-none fixed inset-0 z-30"
         >
-          {/* Layer 0: Animated Concave Curved Mosaic Grid Background behind the untouched 3D Coffee Cup */}
-          <HeroMatrixBackground wrapperRef={heroBgRef} />
+          {/* Layer 0: Animated Concave Curved Mosaic Grid Background (live 3-mood cycle synced with cup & WORKS) */}
+          <HeroMatrixBackground
+            wrapperRef={heroBgRef}
+            heroGlitchRef={heroGlitchRef}
+            heroPalettePhaseRef={heroPalettePhaseRef}
+            worksIntroRef={worksIntroRef}
+          />
+
+          <h1 className="sr-only">codencoffee</h1>
 
           {/* Layer A: Subtle dark tint behind curved Featured Projects carousel */}
           <div
@@ -378,15 +399,15 @@ export const HomePage: React.FC<HomePageProps> = ({
             <div className="w-full h-full light-crosshair-overlay opacity-80" />
           </div>
 
-          {/* Layer C: Dark Curved Perspective Grid World Backdrop (with genuine 3D grid wall layered in CoffeeCup3D) */}
+          {/* Layer C: Subtle Grid & Crosshair Overlay over Animated Mosaic Background for Public GitHub Repos */}
           <div
             ref={darkGridRef}
             aria-hidden="true"
             style={{ opacity: 0 }}
-            className="pointer-events-none fixed inset-0 dark-grid-bg overflow-hidden"
+            className="pointer-events-none fixed inset-0 bg-transparent overflow-hidden"
           >
-            <div className="dark-grid-plane opacity-40" />
-            <div className="w-full h-full dark-crosshair-overlay opacity-45" />
+            <div className="dark-grid-plane opacity-15" />
+            <div className="w-full h-full dark-crosshair-overlay opacity-25" />
           </div>
 
           {/* Layer D: Unified WebGL 3D Scene (Glossy Cup + Curved Carousel + Hollow White Cup + Rainbow Left Edge + ALL GitHub Repo Cards) */}
@@ -395,6 +416,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             projects={featuredProjects}
             repos={allPublicRepos}
             onTimelineChange={handleTimelineChange}
+            heroPalettePhaseRef={heroPalettePhaseRef}
           />
 
           {/* Left-Edge Minimal Scroll Ruler (Matches Reference Screenshots 1-6) */}

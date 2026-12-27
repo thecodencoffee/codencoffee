@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 
 import { GitHubPublicRepo, ProjectItem } from '../types';
+import { sampleHeroMood } from './HeroMatrixBackground';
 
 export interface TimelineStatePayload {
   theme: 'dark' | 'light';
@@ -15,7 +16,7 @@ export interface TimelineStatePayload {
   sectionLabel: string;
 }
 
-export const INTRO_RUNWAY_VH = 1050;
+export const INTRO_RUNWAY_VH = 1220;
 export const PER_REPO_VH = 240;
 export const OUTRO_RUNWAY_VH = 70;
 const REPO_ENTRY_MIN_R = -1.35; // Card 0 begins fully off-screen right and glides in gently
@@ -59,6 +60,8 @@ interface CoffeeCup3DProps {
   repos?: GitHubPublicRepo[];
   /** Imperative callback invoked each frame to sync HTML overlays & navbar theme without React thrashing */
   onTimelineChange?: (payload: TimelineStatePayload) => void;
+  /** Shared real-time mood cycle phase ref (0..3) synced with HeroMatrixBackground */
+  heroPalettePhaseRef?: React.MutableRefObject<number>;
 }
 
 // Module-scoped scratch helpers to avoid GC allocations in the render loop
@@ -990,6 +993,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
   projects = [],
   repos = [],
   onTimelineChange,
+  heroPalettePhaseRef,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const onTimelineChangeRef = useRef(onTimelineChange);
@@ -1040,7 +1044,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     // Small near plane (0.02) so zooming straight inside the cup never clips unexpectedly
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.02, 40);
     camera.position.set(0, 2.25, 6.85);
-    camera.lookAt(0, 0.85, 0);
+    camera.lookAt(0, 0.32, 0);
 
     // Pure Black & White Studio Lighting Rig
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x1c1c1c, 0.85);
@@ -1105,6 +1109,10 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       clearcoatRoughness: 0.055,
       envMapIntensity: 1.9,
       reflectivity: 1.0,
+      iridescence: 0.0,
+      iridescenceIOR: 1.48,
+      emissive: 0x000000,
+      emissiveIntensity: 0.0,
     });
 
     const whitePorcelainMat = new THREE.MeshPhysicalMaterial({
@@ -1117,6 +1125,22 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       emissive: 0x1a1a1a,
       emissiveIntensity: 0.35,
     });
+
+    // Scratch colors for smooth Home-top chromatic crystal -> monochrome transition (zero per-frame allocations)
+    const _colCupClassic = new THREE.Color(0x0b0b0b);
+    const _colCupHero = new THREE.Color(0x1f224d);
+    const _colCupEmissiveOff = new THREE.Color(0x000000);
+    const _colCupEmissiveHero = new THREE.Color(0x3a2ed6);
+    const _colPorcEmissiveClassic = new THREE.Color(0x1a1a1a);
+    const _colPorcEmissiveHero = new THREE.Color(0x4b46b8);
+    const _colWhite = new THREE.Color(0xffffff);
+    const _colKeyHero = new THREE.Color(0x909eff);
+    const _colRimHero = new THREE.Color(0xa66eff);
+    const _colOverHero = new THREE.Color(0xdbe4ff);
+    const _colHemiHero = new THREE.Color(0x7c86ff);
+    const _colGroundClassic = new THREE.Color(0x1c1c1c);
+    const _colGroundHero = new THREE.Color(0x281b5e);
+    const _colSoftboxHero = new THREE.Color(0x7480ff);
 
     const innerCeramicWallMat = new THREE.MeshPhysicalMaterial({
       color: 0x1f1f1f,
@@ -1282,6 +1306,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     const cupBodyMesh = new THREE.Mesh(cupBodyGeo, cupOuterMat);
     cupBodyMesh.castShadow = !isSoftwareGl;
     cupBodyMesh.receiveShadow = !isSoftwareGl;
+    cupBodyMesh.renderOrder = 12;
     cupAssembly.add(cupBodyMesh);
 
     const rimTorusGeo = new THREE.TorusGeometry(lipCenterR, 0.032, 20, 96);
@@ -1289,6 +1314,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     geometries.push(rimTorusGeo);
     const rimTorusMesh = new THREE.Mesh(rimTorusGeo, whitePorcelainMat);
     rimTorusMesh.position.y = rimY + 0.008;
+    rimTorusMesh.renderOrder = 14;
     cupAssembly.add(rimTorusMesh);
 
     const innerLinerGeo = new THREE.CylinderGeometry(
@@ -1306,6 +1332,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     geometries.push(innerLinerGeo);
     const innerLinerMesh = new THREE.Mesh(innerLinerGeo, innerCeramicWallMat);
     innerLinerMesh.position.y = (rimY + liquidLevelY) * 0.5 - 0.015;
+    innerLinerMesh.renderOrder = 10;
     cupAssembly.add(innerLinerMesh);
 
     const coffeeProfile: THREE.Vector2[] = [new THREE.Vector2(0.0, 0.0)];
@@ -1334,6 +1361,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     const coffeeMesh = new THREE.Mesh(coffeeGeo, coffeeLiquidMat);
     coffeeMesh.position.y = liquidLevelY;
     coffeeMesh.receiveShadow = !isSoftwareGl;
+    coffeeMesh.renderOrder = 11;
     cupAssembly.add(coffeeMesh);
 
     const liquidGlintGeo = coffeeGeo.clone();
@@ -1341,7 +1369,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     geometries.push(liquidGlintGeo);
     const liquidGlintMesh = new THREE.Mesh(liquidGlintGeo, liquidGlintMat);
     liquidGlintMesh.position.y = liquidLevelY + 0.011;
-    liquidGlintMesh.renderOrder = 2;
+    liquidGlintMesh.renderOrder = 25;
     cupAssembly.add(liquidGlintMesh);
 
     const cupGlintGeo = new THREE.CylinderGeometry(
@@ -1357,6 +1385,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     geometries.push(cupGlintGeo);
     const cupGlintMesh = new THREE.Mesh(cupGlintGeo, cupGlintMat);
     cupGlintMesh.position.y = 0.36;
+    cupGlintMesh.renderOrder = 25;
     cupAssembly.add(cupGlintMesh);
 
     const handleCurve = new THREE.CatmullRomCurve3([
@@ -1373,6 +1402,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     const handleMesh = new THREE.Mesh(handleGeo, cupOuterMat);
     handleMesh.castShadow = !isSoftwareGl;
     handleMesh.receiveShadow = !isSoftwareGl;
+    handleMesh.renderOrder = 12;
     cupAssembly.add(handleMesh);
 
     const collarGeo = new THREE.CylinderGeometry(0.145, 0.17, 0.12, 24);
@@ -1380,10 +1410,12 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     geometries.push(collarGeo);
     const topCollar = new THREE.Mesh(collarGeo, cupOuterMat);
     topCollar.position.set(outerRadius + 0.01, 0.56, 0);
+    topCollar.renderOrder = 12;
     cupAssembly.add(topCollar);
 
     const botCollar = new THREE.Mesh(collarGeo, cupOuterMat);
     botCollar.position.set(outerRadius - 0.03, -0.20, 0);
+    botCollar.renderOrder = 12;
     cupAssembly.add(botCollar);
 
     const handleAccentCurve = new THREE.CatmullRomCurve3([
@@ -1396,6 +1428,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     const handleAccentGeo = new THREE.TubeGeometry(handleAccentCurve, 36, 0.018, 12, false);
     geometries.push(handleAccentGeo);
     const handleAccentMesh = new THREE.Mesh(handleAccentGeo, whitePorcelainMat);
+    handleAccentMesh.renderOrder = 14;
     cupAssembly.add(handleAccentMesh);
 
     const leftChevronGeo = createCurvedChevronGeometry(outerRadius + 0.02, 'left', 0.21);
@@ -1404,6 +1437,8 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
 
     const leftChevronMesh = new THREE.Mesh(leftChevronGeo, whitePorcelainMat);
     const rightChevronMesh = new THREE.Mesh(rightChevronGeo, whitePorcelainMat);
+    leftChevronMesh.renderOrder = 14;
+    rightChevronMesh.renderOrder = 14;
     cupAssembly.add(leftChevronMesh);
     cupAssembly.add(rightChevronMesh);
 
@@ -1412,6 +1447,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     geometries.push(footRingGeo);
     const footRingMesh = new THREE.Mesh(footRingGeo, whitePorcelainMat);
     footRingMesh.position.y = bottomY + 0.032;
+    footRingMesh.renderOrder = 14;
     cupAssembly.add(footRingMesh);
 
     // Solid glossy cup parts list so we can cross-fade cleanly to the hollow pure-white silhouette cup on the light grid!
@@ -1430,6 +1466,601 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       rightChevronMesh,
       footRingMesh,
     ];
+
+    // High-resolution crisp wordmark textures rendered with Archivo 900 (matching the reference display font!)
+    const drawHeroWordmarkCanvas = (canvas: HTMLCanvasElement) => {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      ctx.save();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 248px "Archivo", "Helvetica Neue", Arial, sans-serif';
+      // Fit cleanly edge-to-edge with tight modern grotesque spacing
+      const measured = ctx.measureText('CODENCOFFEE').width;
+      const scaleX = Math.min(1.06, (w * 0.91) / Math.max(1, measured));
+      ctx.translate(w * 0.5, h * 0.51);
+      ctx.scale(scaleX, 1.04);
+      ctx.fillText('CODENCOFFEE', 0, 0);
+      ctx.restore();
+    };
+
+    const drawWorksWordmarkCanvas = (canvas: HTMLCanvasElement) => {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      // Step 1: Render giant tilted upright Archivo 900 "WORKS" mask onto a scratch canvas
+      const textCanvas = document.createElement('canvas');
+      textCanvas.width = w;
+      textCanvas.height = h;
+      const tctx = textCanvas.getContext('2d');
+      if (!tctx) return;
+
+      tctx.save();
+      tctx.translate(w * 0.5, h * 0.52);
+      tctx.rotate((-8.8 * Math.PI) / 180);
+      tctx.fillStyle = '#FFFFFF';
+      tctx.textAlign = 'center';
+      tctx.textBaseline = 'middle';
+      tctx.font = '900 455px "Archivo", "Helvetica Neue", Arial, sans-serif';
+      const measured = tctx.measureText('WORKS').width;
+      const scaleX = Math.min(1.08, (w * 0.88) / Math.max(1, measured));
+      tctx.scale(scaleX, 1.09);
+      tctx.fillText('WORKS', 0, 0);
+      tctx.restore();
+
+      // Step 1b: Apply subtle concave curved-wall perspective pinch (matching image_741c2136 / image_2ce4dfeb dome!)
+      const curvedCanvas = document.createElement('canvas');
+      curvedCanvas.width = w;
+      curvedCanvas.height = h;
+      const cctx = curvedCanvas.getContext('2d');
+      if (cctx) {
+        const slices = 64;
+        const sliceW = w / slices;
+        for (let i = 0; i < slices; i++) {
+          const sx = i * sliceW;
+          const nx = ((i + 0.5) / slices - 0.5) * 2.0; // -1..+1
+          const vScale = 1.0 + nx * nx * 0.14; // slight flare toward outer curved wall edges
+          const dh = h * vScale;
+          const dy = (h - dh) * 0.5;
+          cctx.drawImage(textCanvas, sx, 0, sliceW + 1, h, sx, dy, sliceW + 1, dh);
+        }
+      }
+
+      // Step 2: Apply crisp stadium LED dot-matrix halftone pattern inside the letters (exact image_741c2136 feel!)
+      const dotCanvas = document.createElement('canvas');
+      dotCanvas.width = 9;
+      dotCanvas.height = 9;
+      const dctx = dotCanvas.getContext('2d');
+      if (!dctx) return;
+      dctx.clearRect(0, 0, 9, 9);
+      dctx.fillStyle = 'rgba(244, 246, 252, 0.98)';
+      dctx.beginPath();
+      dctx.arc(4.5, 4.5, 3.05, 0, Math.PI * 2);
+      dctx.fill();
+
+      const dotPattern = ctx.createPattern(dotCanvas, 'repeat');
+      ctx.drawImage(cctx ? curvedCanvas : textCanvas, 0, 0);
+      if (dotPattern) {
+        ctx.globalCompositeOperation = 'source-in';
+        ctx.fillStyle = dotPattern;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // Step 3: Subtle stepped vertical curved-wall panel shadows so WORKS sits INSIDE the 3D grid wall
+      ctx.globalCompositeOperation = 'source-atop';
+      const bands: Array<[number, number, number]> = [
+        [0.0, 0.14, 0.42],
+        [0.14, 0.25, 0.10],
+        [0.25, 0.36, 0.30],
+        [0.36, 0.47, 0.0],
+        [0.47, 0.59, 0.18],
+        [0.59, 0.72, 0.04],
+        [0.72, 0.83, 0.28],
+        [0.83, 1.0, 0.38],
+      ];
+      for (let i = 0; i < bands.length; i++) {
+        const [x0, x1, dark] = bands[i];
+        if (dark <= 0.001) continue;
+        ctx.fillStyle = `rgba(4, 6, 10, ${dark.toFixed(2)})`;
+        ctx.fillRect(x0 * w, 0, (x1 - x0) * w, h);
+      }
+
+      // Step 4: Crisp thin structural vertical seams cutting gently through the LED wall text
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      for (let gx = 0.08; gx < 0.96; gx += 0.115) {
+        ctx.fillRect(gx * w, 0, 3, h);
+      }
+
+      // Soft horizontal edge fade blending naturally into the curved dome
+      ctx.globalCompositeOperation = 'destination-in';
+      const edgeGrad = ctx.createLinearGradient(0, 0, w, 0);
+      edgeGrad.addColorStop(0.0, 'rgba(255,255,255,0.08)');
+      edgeGrad.addColorStop(0.11, 'rgba(255,255,255,0.92)');
+      edgeGrad.addColorStop(0.5, 'rgba(255,255,255,1.0)');
+      edgeGrad.addColorStop(0.89, 'rgba(255,255,255,0.92)');
+      edgeGrad.addColorStop(1.0, 'rgba(255,255,255,0.08)');
+      ctx.fillStyle = edgeGrad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = 'source-over';
+    };
+
+    const heroWordmarkCanvas = document.createElement('canvas');
+    heroWordmarkCanvas.width = 2048;
+    heroWordmarkCanvas.height = 512;
+    drawHeroWordmarkCanvas(heroWordmarkCanvas);
+    const heroWordmarkTex = new THREE.CanvasTexture(heroWordmarkCanvas);
+    heroWordmarkTex.colorSpace = THREE.SRGBColorSpace;
+    heroWordmarkTex.minFilter = THREE.LinearFilter;
+    heroWordmarkTex.magFilter = THREE.LinearFilter;
+    textures.push(heroWordmarkTex);
+
+    const worksWordmarkCanvas = document.createElement('canvas');
+    worksWordmarkCanvas.width = 2048;
+    worksWordmarkCanvas.height = 1024;
+    drawWorksWordmarkCanvas(worksWordmarkCanvas);
+    const worksWordmarkTex = new THREE.CanvasTexture(worksWordmarkCanvas);
+    worksWordmarkTex.colorSpace = THREE.SRGBColorSpace;
+    worksWordmarkTex.minFilter = THREE.LinearFilter;
+    worksWordmarkTex.magFilter = THREE.LinearFilter;
+    textures.push(worksWordmarkTex);
+
+    // Re-draw wordmarks immediately once Archivo 900 finishes loading (guarantees 100% exact font!)
+    let isFontsCancelled = false;
+    if (typeof document !== 'undefined' && document.fonts) {
+      Promise.allSettled([
+        document.fonts.load('900 248px "Archivo"'),
+        document.fonts.load('900 455px "Archivo"'),
+      ]).then(() => {
+        if (isFontsCancelled) return;
+        drawHeroWordmarkCanvas(heroWordmarkCanvas);
+        drawWorksWordmarkCanvas(worksWordmarkCanvas);
+        heroWordmarkTex.needsUpdate = true;
+        worksWordmarkTex.needsUpdate = true;
+      });
+    }
+
+    // Real Offscreen WebGLRenderTarget for TRUE optical glass refraction & chromatic RGB dispersion!
+    const _bufSize = new THREE.Vector2(width, height);
+    renderer.getDrawingBufferSize(_bufSize);
+    const rtInitW = Math.max(2, Math.floor(_bufSize.x));
+    const rtInitH = Math.max(2, Math.floor(_bufSize.y));
+    const backdropRT = new THREE.WebGLRenderTarget(rtInitW, rtInitH, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      depthBuffer: false,
+      stencilBuffer: false,
+    });
+
+    const backdropCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const fullQuadGeo = new THREE.PlaneGeometry(2, 2);
+    geometries.push(fullQuadGeo);
+
+    // Pass 1 Scene: Renders live mood-changing curved grid + exact aspect-locked CODENCOFFEE / WORKS wordmark into backdropRT
+    const backdropScene = new THREE.Scene();
+    const backdropMat = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uResolution: { value: new THREE.Vector2(rtInitW, rtInitH) },
+        uMoodPrimary: { value: new THREE.Color(0.3, 0.2, 0.91) },
+        uMoodGlow: { value: new THREE.Color(0.26, 0.16, 0.75) },
+        uMoodHighlight: { value: new THREE.Color(0.72, 0.66, 1.0) },
+        uHeroTex: { value: heroWordmarkTex },
+        uWorksTex: { value: worksWordmarkTex },
+        uHeroAlpha: { value: 1.0 },
+        uWorksAlpha: { value: 0.0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec2 uResolution;
+        uniform vec3 uMoodPrimary;
+        uniform vec3 uMoodGlow;
+        uniform vec3 uMoodHighlight;
+        uniform sampler2D uHeroTex;
+        uniform sampler2D uWorksTex;
+        uniform float uHeroAlpha;
+        uniform float uWorksAlpha;
+        varying vec2 vUv;
+
+        float hash12(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+
+        vec4 sampleCentered(sampler2D tex, vec2 uv, float texAspect, float widthFrac, float yShift) {
+          float scrAspect = uResolution.x / max(1.0, uResolution.y);
+          float wNorm = widthFrac;
+          float hNorm = (wNorm * scrAspect) / texAspect;
+          // Prevent vertical clipping on ultra-wide viewports
+          float maxH = 0.86;
+          if (hNorm > maxH) {
+            float k = maxH / hNorm;
+            wNorm *= k;
+            hNorm = maxH;
+          }
+          vec2 local = (uv - vec2(0.5, 0.5 + yShift)) / vec2(wNorm, hNorm) + 0.5;
+          if (local.x < 0.0 || local.x > 1.0 || local.y < 0.0 || local.y > 1.0) {
+            return vec4(0.0);
+          }
+          return texture2D(tex, local);
+        }
+
+        void main() {
+          // Pure wordmark mask on black so RGB chromatic refraction triggers ONLY on overlapping letters
+          // (zero background grid bleed-through that washed the cup into camouflage!)
+          vec4 heroS = sampleCentered(uHeroTex, vUv, 4.0, 0.94, 0.0);
+          vec4 worksS = sampleCentered(uWorksTex, vUv, 2.0, 1.02, 0.0);
+
+          vec3 col = vec3(0.0);
+          col = mix(col, heroS.rgb, heroS.a * uHeroAlpha);
+          col = mix(col, worksS.rgb, worksS.a * uWorksAlpha);
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    materials.push(backdropMat);
+    const backdropMesh = new THREE.Mesh(fullQuadGeo, backdropMat);
+    backdropScene.add(backdropMesh);
+
+    // Pass 2a Scene: Transparent pixel-exact wordmark layer rendered directly behind the 3D glass cup
+    // (lets the real animated HeroMatrixBackground shine right behind the dots with ZERO mismatch!)
+    const wordmarkOverlayScene = new THREE.Scene();
+    const wordmarkOverlayMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        uResolution: backdropMat.uniforms.uResolution,
+        uHeroTex: { value: heroWordmarkTex },
+        uWorksTex: { value: worksWordmarkTex },
+        uHeroAlpha: { value: 1.0 },
+        uWorksAlpha: { value: 0.0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec2 uResolution;
+        uniform sampler2D uHeroTex;
+        uniform sampler2D uWorksTex;
+        uniform float uHeroAlpha;
+        uniform float uWorksAlpha;
+        varying vec2 vUv;
+
+        vec4 sampleCentered(sampler2D tex, vec2 uv, float texAspect, float widthFrac, float yShift) {
+          float scrAspect = uResolution.x / max(1.0, uResolution.y);
+          float wNorm = widthFrac;
+          float hNorm = (wNorm * scrAspect) / texAspect;
+          float maxH = 0.86;
+          if (hNorm > maxH) {
+            float k = maxH / hNorm;
+            wNorm *= k;
+            hNorm = maxH;
+          }
+          vec2 local = (uv - vec2(0.5, 0.5 + yShift)) / vec2(wNorm, hNorm) + 0.5;
+          if (local.x < 0.0 || local.x > 1.0 || local.y < 0.0 || local.y > 1.0) {
+            return vec4(0.0);
+          }
+          return texture2D(tex, local);
+        }
+
+        void main() {
+          vec4 heroS = sampleCentered(uHeroTex, vUv, 4.0, 0.94, 0.0);
+          vec4 worksS = sampleCentered(uWorksTex, vUv, 2.0, 1.02, 0.0);
+          float aH = heroS.a * uHeroAlpha;
+          float aW = worksS.a * uWorksAlpha;
+          float outA = clamp(aH + aW, 0.0, 1.0);
+          if (outA < 0.004) discard;
+          vec3 outCol = (heroS.rgb * aH + worksS.rgb * aW) / max(0.004, aH + aW);
+          gl_FragColor = vec4(outCol, outA);
+        }
+      `,
+    });
+    materials.push(wordmarkOverlayMat);
+    const wordmarkOverlayMesh = new THREE.Mesh(fullQuadGeo, wordmarkOverlayMat);
+    wordmarkOverlayScene.add(wordmarkOverlayMesh);
+
+    // Translucent Optical Crystal Prism Glass Shell (TRUE WebGL screen-space chromatic refraction!)
+    // Shows ONLY the exact letter(s) directly behind the rotating 3D cup, warped & split into cyan/blue/violet/amber/white!
+    const heroLiquidGlassGroup = new THREE.Group();
+    heroLiquidGlassGroup.visible = true;
+    cupAssembly.add(heroLiquidGlassGroup);
+
+    const glassBackMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.BackSide,
+      uniforms: {
+        uOpacity: { value: 1.0 },
+        uAccentColor: { value: new THREE.Color(0.58, 0.46, 1.0) },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vNormalV;
+        varying vec3 vViewPos;
+        void main() {
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewPos = -mvPos.xyz;
+          vNormalV = normalize(normalMatrix * normal);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uOpacity;
+        uniform vec3 uAccentColor;
+        varying vec3 vNormalV;
+        varying vec3 vViewPos;
+        void main() {
+          vec3 nRaw = -vNormalV;
+          float nLen = length(nRaw);
+          vec3 N = nLen > 0.0001 ? nRaw / nLen : vec3(0.0, 0.0, 1.0);
+          float vLen = length(vViewPos);
+          vec3 V = vLen > 0.0001 ? vViewPos / vLen : vec3(0.0, 0.0, 1.0);
+          float rimBase = max(1.0 - clamp(dot(N, V), 0.0, 1.0), 0.0001);
+          float rim = pow(rimBase, 2.8);
+          float sharp = pow(rimBase, 5.2);
+          vec3 col = mix(vec3(0.24, 0.88, 1.0), uAccentColor, 0.45) * (rim * 0.72 + sharp * 0.85);
+          col += vec3(1.0, 0.68, 0.24) * sharp * 0.28;
+          gl_FragColor = vec4(col, clamp((rim * 0.48 + sharp * 0.42) * uOpacity, 0.0, 1.0));
+        }
+      `,
+    });
+    materials.push(glassBackMat);
+
+    // Optical Crystal Prism Refraction Overlay — layered cleanly ON TOP of the solid sculpted 3D cup!
+    // Uses depthWrite: false + slight outward normal offset + polygonOffset so the solid cup underneath is
+    // ALWAYS 100% visible, bold, and unmistakable while overlapping CODENCOFFEE / WORKS letters blaze across it
+    // with sharp white cores, frosted crystal texture, and RGB chromatic rainbow dispersion!
+    const heroLiquidGlassMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+      blending: THREE.NormalBlending,
+      side: THREE.FrontSide,
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: 1.0 },
+        uPrismBoost: { value: 0.0 },
+        uResolution: { value: new THREE.Vector2(rtInitW, rtInitH) },
+        uBackdropTex: { value: backdropRT.texture },
+        uDeepColor: { value: new THREE.Color(0.07, 0.05, 0.16) },
+        uMainColor: { value: new THREE.Color(0.49, 0.28, 0.88) },
+        uAccentColor: { value: new THREE.Color(0.91, 0.49, 0.82) },
+      },
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        varying vec3 vNormalV;
+        varying vec3 vViewPos;
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = position;
+          float ripple = sin(position.y * 7.0 + uTime * 1.35) * 0.0018
+                       + cos(position.x * 7.8 - uTime * 1.1) * 0.0018;
+          float nLen = length(normal);
+          vec3 safeNormal = nLen > 0.0001 ? normal / nLen : vec3(0.0, 1.0, 0.0);
+          vec3 displaced = position + safeNormal * (0.011 + ripple);
+          vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
+          vViewPos = -mvPos.xyz;
+          vec3 nV = normalMatrix * safeNormal;
+          float nVLen = length(nV);
+          vNormalV = nVLen > 0.0001 ? nV / nVLen : vec3(0.0, 0.0, 1.0);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uOpacity;
+        uniform float uPrismBoost;
+        uniform vec2 uResolution;
+        uniform sampler2D uBackdropTex;
+        uniform vec3 uDeepColor;
+        uniform vec3 uMainColor;
+        uniform vec3 uAccentColor;
+        varying vec3 vNormalV;
+        varying vec3 vViewPos;
+        varying vec3 vLocalPos;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float noise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.52;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise2(p);
+            p = p * 2.04 + vec2(1.7, 9.2);
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        void main() {
+          float nLen = length(vNormalV);
+          vec3 N = nLen > 0.0001 ? vNormalV / nLen : vec3(0.0, 0.0, 1.0);
+          float vLen = length(vViewPos);
+          vec3 V = vLen > 0.0001 ? vViewPos / vLen : vec3(0.0, 0.0, 1.0);
+
+          float ndotv = clamp(dot(N, V), 0.0, 1.0);
+          float invNdotV = max(1.0 - ndotv, 0.0001);
+          float fresnel = pow(invNdotV, 2.0);
+          float sharpEdge = pow(invNdotV, 4.2);
+
+          // Tactile frosted crystal smudges + diagonal fine scratches (matches image_a2e26620.png!)
+          vec2 pA = vLocalPos.xy * 4.5 + vec2(uTime * 0.05, -uTime * 0.03);
+          vec2 pB = vLocalPos.zy * 5.2 + vec2(-uTime * 0.04, uTime * 0.05);
+          float n1 = fbm(pA);
+          float n2 = fbm(pB + n1 * 1.15);
+          float smudge = smoothstep(0.38, 0.84, n1 * 0.55 + n2 * 0.45);
+
+          // Fine diagonal micro-scratches & crystalline facets across the glass
+          float diag1 = sin((vLocalPos.x * 36.0 + vLocalPos.y * 28.0) + n1 * 9.0);
+          float diag2 = sin((vLocalPos.x * 48.0 - vLocalPos.y * 34.0) + n2 * 11.0);
+          float scratch = smoothstep(0.92, 0.995, abs(diag1)) * fbm(vLocalPos.xy * 11.0)
+                        + smoothstep(0.94, 0.998, abs(diag2)) * fbm(vLocalPos.zy * 14.0) * 0.7;
+          float fineGrain = hash21(floor(vLocalPos.xy * 135.0) + floor(vLocalPos.z * 70.0)) - 0.5;
+          float frostNoise = fbm(vLocalPos.xy * 9.0 + vLocalPos.z * 6.5);
+
+          // High-frequency frosted edge scatter anchored physically to the glass surface
+          // (reproduces the shimmering crystal-frosted white letter edges in image_a2e26620.png!)
+          vec2 screenUv = gl_FragCoord.xy / max(vec2(1.0), uResolution);
+          vec2 frostJitter = vec2(
+            hash21(floor(vLocalPos.xy * 95.0) + floor(vLocalPos.z * 62.0)),
+            hash21(floor(vLocalPos.zy * 98.0) - floor(vLocalPos.x * 58.0) + 7.3)
+          ) - 0.5;
+          vec2 smudgeOff = (vec2(n1, n2) - 0.5) * (0.008 + uPrismBoost * 0.014);
+          vec2 edgeScatter = frostJitter * (0.0075 + smudge * 0.010 + uPrismBoost * 0.007);
+
+          float bend = mix(0.012, 0.072, fresnel) * (1.0 + uPrismBoost * 0.52);
+          float spread = mix(0.004, 0.026, fresnel) + uPrismBoost * 0.016;
+
+          vec2 uvR = clamp(screenUv - N.xy * (bend - spread) + smudgeOff + edgeScatter, 0.002, 0.998);
+          vec2 uvG = clamp(screenUv - N.xy * bend + smudgeOff + edgeScatter * 0.85, 0.002, 0.998);
+          vec2 uvB = clamp(screenUv - N.xy * (bend + spread) + smudgeOff + edgeScatter, 0.002, 0.998);
+
+          // Crisp secondary tap keeps letter interiors pure solid white while edges sparkle with frost!
+          vec2 uvCrisp = clamp(screenUv - N.xy * bend + smudgeOff * 0.45, 0.002, 0.998);
+          vec3 crispSample = texture2D(uBackdropTex, uvCrisp).rgb;
+
+          vec3 refrR = texture2D(uBackdropTex, uvR).rgb;
+          vec3 refrG = texture2D(uBackdropTex, uvG).rgb;
+          vec3 refrB = texture2D(uBackdropTex, uvB).rgb;
+          vec3 refrSplit = vec3(refrR.r, refrG.g, refrB.b);
+
+          // Blend crisp white letter core with rough frosted scatter at letter borders
+          vec3 refrCol = mix(refrSplit, max(refrSplit, crispSample), 0.48);
+          float letterLum = max(refrCol.r, max(refrCol.g, refrCol.b));
+          float letterHit = smoothstep(0.07, 0.50, letterLum);
+
+          // Detect thin edge fringe where RGB channels separate (gives razor-sharp cyan/amber/orange/blue bevel sliver!)
+          float chromaSep = length(refrR - refrB);
+          float letterEdgeMask = smoothstep(0.04, 0.34, chromaSep);
+
+          // Razor-sharp prism rainbow palette (cyan / royal blue / violet / warm amber-orange)
+          vec3 prismCyan = vec3(0.18, 0.94, 1.00);
+          vec3 prismBlue = vec3(0.24, 0.46, 1.00);
+          vec3 prismViolet = vec3(0.84, 0.34, 1.00);
+          vec3 prismAmber = vec3(1.00, 0.62, 0.14);
+          float pWave = sin(dot(N, vec3(4.5, 3.2, 2.5)) + n2 * 4.4 + uTime * 0.45);
+          vec3 prismCol = mix(prismCyan, prismBlue, smoothstep(-0.85, -0.15, pWave));
+          prismCol = mix(prismCol, prismViolet, smoothstep(-0.15, 0.42, pWave));
+          prismCol = mix(prismCol, prismAmber, smoothstep(0.42, 0.95, pWave));
+
+          // Studio softbox highlights on crystal glass
+          vec3 L1 = normalize(vec3(-0.62, 0.85, 0.72));
+          vec3 L2 = normalize(vec3(0.78, 0.25, 0.45));
+          float spec1 = pow(max(dot(N, normalize(L1 + V)), 0.0001), 46.0);
+          float spec2 = pow(max(dot(N, normalize(L2 + V)), 0.0001), 28.0);
+
+          // Rich luminous mood-tinted frosted glass body (NEVER dull mud, NEVER pitch black!)
+          vec3 glassTint = uMainColor * (0.48 + 0.58 * smudge + 0.45 * fresnel)
+                         + uAccentColor * (0.28 * sharpEdge + 0.22 * scratch)
+                         + uDeepColor * 0.35;
+          glassTint += vec3(0.92, 0.95, 1.0) * (spec1 * 1.15 + spec2 * 0.42 + sharpEdge * 0.62 + scratch * 0.34);
+          glassTint += prismCol * sharpEdge * (0.68 + uPrismBoost * 0.62);
+          glassTint += vec3(frostNoise - 0.5) * 0.16 + vec3(fineGrain) * 0.08;
+
+          // Blazing pure white overlapping letters with crisp frosted grain & razor-sharp rainbow bevel split!
+          vec3 whiteCore = pow(max(refrCol, vec3(0.0001)), vec3(0.78)) * (1.38 + uPrismBoost * 0.24);
+          vec3 rainbowEdge = prismCol * (0.58 + uPrismBoost * 0.55) * (letterEdgeMask + sharpEdge * 0.65);
+          vec3 letterCol = whiteCore + rainbowEdge + vec3(fineGrain * 0.08);
+
+          vec3 finalCol = mix(glassTint, letterCol, letterHit);
+
+          // Crystal-clear translucency matching image_a2e26620.png:
+          // - Clear window patches stay ~0.24 so background grid lines & floating squares read crisply through the cup!
+          // - Frosted smudges, micro-scratches & curved bevels climb to ~0.58-0.84 so the 3D coffee cup gleams!
+          // - Overlapping CODENCOFFEE / WORKS letters shine boldly at ~0.96 right through the glass!
+          float glassAlpha = clamp(
+            0.22 + smudge * 0.18 + scratch * 0.24 + fresnel * 0.34 + sharpEdge * 0.38 + spec1 * 0.46,
+            0.0,
+            0.84
+          );
+          float outAlpha = mix(glassAlpha, 0.96, max(letterHit, letterEdgeMask * 0.65)) * clamp(uOpacity, 0.0, 1.0);
+
+          finalCol = clamp(finalCol, vec3(0.0), vec3(1.42));
+          gl_FragColor = vec4(finalCol, outAlpha);
+        }
+      `,
+    });
+    materials.push(heroLiquidGlassMat);
+
+    // Subtle crisp edge halo behind the translucent glass cup for thick optical wall depth
+    const glassBackBody = new THREE.Mesh(cupBodyGeo, glassBackMat);
+    glassBackBody.renderOrder = 18;
+    heroLiquidGlassGroup.add(glassBackBody);
+    const glassBackHandle = new THREE.Mesh(handleGeo, glassBackMat);
+    glassBackHandle.renderOrder = 18;
+    heroLiquidGlassGroup.add(glassBackHandle);
+
+    // Complete frosted crystal optical-glass coffee cup shell (bowl, handle, collars, thick lip rim & foot ring)
+    const glassBodyMesh = new THREE.Mesh(cupBodyGeo, heroLiquidGlassMat);
+    glassBodyMesh.renderOrder = 24;
+    heroLiquidGlassGroup.add(glassBodyMesh);
+
+    const glassHandleMesh = new THREE.Mesh(handleGeo, heroLiquidGlassMat);
+    glassHandleMesh.renderOrder = 24;
+    heroLiquidGlassGroup.add(glassHandleMesh);
+
+    const glassRimMesh = new THREE.Mesh(rimTorusGeo, heroLiquidGlassMat);
+    glassRimMesh.position.copy(rimTorusMesh.position);
+    glassRimMesh.renderOrder = 24;
+    heroLiquidGlassGroup.add(glassRimMesh);
+
+    const glassTopCollar = new THREE.Mesh(collarGeo, heroLiquidGlassMat);
+    glassTopCollar.position.copy(topCollar.position);
+    glassTopCollar.renderOrder = 24;
+    heroLiquidGlassGroup.add(glassTopCollar);
+
+    const glassBotCollar = new THREE.Mesh(collarGeo, heroLiquidGlassMat);
+    glassBotCollar.position.copy(botCollar.position);
+    glassBotCollar.renderOrder = 24;
+    heroLiquidGlassGroup.add(glassBotCollar);
+
+    const glassFootMesh = new THREE.Mesh(footRingGeo, heroLiquidGlassMat);
+    glassFootMesh.position.copy(footRingMesh.position);
+    glassFootMesh.renderOrder = 24;
+    heroLiquidGlassGroup.add(glassFootMesh);
 
     // Hollow Pure-White Outlined 3D Coffee Cup (depth-masked BackSide inverted hull so interior is 100% hollow & edges are razor-sharp #FFFFFF!)
     const hollowCupGroup = new THREE.Group();
@@ -2005,6 +2636,13 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       baseCamZ = aspect < 0.85 ? 6.85 * (0.85 / Math.max(0.45, aspect)) : 6.85;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      renderer.getDrawingBufferSize(_bufSize);
+      const rtW = Math.max(2, Math.floor(_bufSize.x));
+      const rtH = Math.max(2, Math.floor(_bufSize.y));
+      backdropRT.setSize(rtW, rtH);
+      backdropMat.uniforms.uResolution.value.set(rtW, rtH);
+      wordmarkOverlayMat.uniforms.uResolution.value.set(rtW, rtH);
+      heroLiquidGlassMat.uniforms.uResolution.value.set(rtW, rtH);
     };
     handleResize();
     const resizeObserver =
@@ -2027,6 +2665,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     let currentScrollP = 0;
     let currentGlintAngleY = -0.32;
     let currentLiquidGlintRot = 0.0;
+    let autoSpinAngle = 0.0;
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -2071,9 +2710,10 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       const cardCount = cardMeshes.length;
       const repoCount = repoCards.length;
 
-      // Story Beats (with generous breathing gap after the chromatic zoom portal before Repo Cards enter!):
-      // 0.00 -> 0.05 : Resting glossy B&W hero cup + rising hot steam
-      // 0.05 -> 0.25 : Curved 3D Featured Projects Carousel around the cup
+      // Story Beats (with dedicated WORKS intro beat + generous breathing gap before Repo Cards!):
+      // 0.00 -> 0.035: Resting liquid-glass hero cup + CODENCOFFEE + rising hot steam
+      // 0.035 -> 0.145: WORKS halftone intro beat (cup automatically rotates IN PLACE with rainbow prism sheen!)
+      // 0.125 -> 0.255: Curved 3D Featured Projects Carousel around the cup
       // 0.25 -> 0.30 : White grid curtain rises up from bottom; cup switches to crisp hollow pure-white silhouette!
       // 0.30 -> 0.39 : ABOUT ME (light slate grid + hollow white-outlined cup + left-side English block)
       // 0.39 -> 0.49 : GITHUB OVERVIEW (light grid + hollow white cup + rainbow left edge + giant outline + right stats)
@@ -2082,7 +2722,11 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       // 0.66 -> 0.96 : ALL Public GitHub Repos dramatic perspective showcase (screenshot 3!)
       // 0.96 -> 1.00 : Smooth exit straight into global footer!
 
-      const carouselEnter = THREE.MathUtils.smoothstep(p, 0.04, 0.09);
+      const worksIntroIn = THREE.MathUtils.smoothstep(p, 0.032, 0.068);
+      const worksIntroOut = THREE.MathUtils.smoothstep(p, 0.118, 0.152);
+      const worksIntroActive = worksIntroIn * (1 - worksIntroOut);
+
+      const carouselEnter = THREE.MathUtils.smoothstep(p, 0.115, 0.16);
       const carouselExit = THREE.MathUtils.smoothstep(p, 0.23, 0.27);
       const carouselVisible = carouselEnter * (1 - carouselExit);
 
@@ -2136,24 +2780,38 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       curvedGridMat.opacity = darkWorldAlpha * 0.56;
       curvedGridMesh.renderOrder = 35;
 
-      // Cup rotation & centering across Hero -> Carousel -> Light About/GitHub -> Rainbow Left Zoom
+      // Cup rotation & centering across Hero -> WORKS Auto-Spin -> Carousel -> Light About/GitHub -> Rainbow Left Zoom
       const idleX = Math.sin(elapsedTotal * 0.9) * 0.02 * cursorBlend;
       const idleY = Math.cos(elapsedTotal * 0.65) * 0.035 * cursorBlend;
+
+      // Pure IN-PLACE automatic rotation around the cup's own center axis (NO revolution/orbiting!)
+      if (worksIntroActive > 0.01) {
+        autoSpinAngle += delta * 1.15 * worksIntroActive;
+      }
+
       const baseSpin = THREE.MathUtils.smoothstep(p, 0.0, 0.25) * Math.PI * 1.15;
       const lightSpin = THREE.MathUtils.lerp(baseSpin, Math.PI * 2.0 + 0.14, lightPhaseIn);
       const finalSpin = lightSpin + rainbowZoom * 0.34;
+      const worksTiltX = Math.sin(autoSpinAngle * 0.65) * 0.14 * worksIntroActive;
+      const worksTiltZ = Math.cos(autoSpinAngle * 0.48) * 0.16 * worksIntroActive;
 
       const targetRotX = THREE.MathUtils.clamp(
-        THREE.MathUtils.lerp(BASE_ROT_X, 0.06, carouselEnter) +
+        THREE.MathUtils.lerp(BASE_ROT_X, 0.16, worksIntroIn) +
+          THREE.MathUtils.lerp(0, -0.10, carouselEnter) +
           THREE.MathUtils.lerp(0, 0.10, lightPhaseIn) +
           _pointerTarget.y * 0.32 * cursorBlend +
-          idleX,
-        -0.08,
+          idleX +
+          worksTiltX,
+        -0.12,
         0.72
       );
       const targetRotY =
-        BASE_ROT_Y + finalSpin + _pointerTarget.x * 0.56 * cursorBlend + idleY;
-      const targetRotZ = -_pointerTarget.x * 0.055 * cursorBlend;
+        BASE_ROT_Y +
+        finalSpin +
+        autoSpinAngle * (1 - lightPhaseIn) +
+        _pointerTarget.x * 0.56 * cursorBlend +
+        idleY;
+      const targetRotZ = -_pointerTarget.x * 0.055 * cursorBlend + worksTiltZ;
 
       currentRotX = THREE.MathUtils.damp(currentRotX, targetRotX, 8.0, delta);
       currentRotY = THREE.MathUtils.damp(currentRotY, targetRotY, 8.0, delta);
@@ -2173,10 +2831,13 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         aspect < 1.0 ? 9.6 * (1.0 / Math.max(0.55, aspect)) : 7.4;
 
       let camX = 0;
-      let camY = THREE.MathUtils.lerp(2.25, 0.08, carouselEnter);
-      let camZ = THREE.MathUtils.lerp(baseCamZ, carouselCamZ, carouselEnter);
+      let camY = THREE.MathUtils.lerp(2.25, 0.22, worksIntroIn);
+      camY = THREE.MathUtils.lerp(camY, 0.08, carouselEnter);
+      let camZ = THREE.MathUtils.lerp(baseCamZ, 6.45, worksIntroIn);
+      camZ = THREE.MathUtils.lerp(camZ, carouselCamZ, carouselEnter);
       let lookX = 0;
-      let lookY = THREE.MathUtils.lerp(0.85, 0.02, carouselEnter);
+      let lookY = THREE.MathUtils.lerp(0.32, 0.04, worksIntroIn);
+      lookY = THREE.MathUtils.lerp(lookY, 0.02, carouselEnter);
 
       if (lightPhaseIn > 0 && darkWorldIn < 0.01) {
         camZ = THREE.MathUtils.lerp(camZ, aspect < 1.0 ? 8.8 : 7.0, lightPhaseIn);
@@ -2215,21 +2876,142 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         camera.position.z - portalDist
       );
 
-      // Keep solid resting cup bright, calm slightly behind curved featured cards
+      // Home-top + WORKS mood-synced optical prism crystal glass look (Violet -> Silver B&W -> Electric Blue)
+      // Live background ALWAYS keeps changing colors!
+      // Smoothly crossfades back into solid glossy B&W ceramic ONLY when Featured Projects settle.
+      const heroStyle = 1 - THREE.MathUtils.smoothstep(p, 0.125, 0.175);
       const backdropDim = carouselEnter;
-      cupOuterMat.envMapIntensity = THREE.MathUtils.lerp(1.9, 0.95, backdropDim);
-      whitePorcelainMat.envMapIntensity = THREE.MathUtils.lerp(1.25, 0.85, backdropDim);
-      keyLight.intensity = THREE.MathUtils.lerp(2.9, 2.1, backdropDim);
-      rimLight.intensity = THREE.MathUtils.lerp(2.3, 1.45, backdropDim);
+      const useGlass = heroStyle > 0.008;
+
+      const heroWordmarkAlpha = 1 - THREE.MathUtils.smoothstep(p, 0.022, 0.052);
+      const worksWordmarkAlpha = worksIntroActive;
+      const wordmarkVisible = heroWordmarkAlpha > 0.004 || worksWordmarkAlpha > 0.004;
+
+      const moodPhase = heroPalettePhaseRef ? heroPalettePhaseRef.current : (elapsedTotal / 2.6) % 4.0;
+      const mood = sampleHeroMood(moodPhase);
+
+      // Update offscreen refraction backdrop uniforms in exact lockstep with HeroMatrixBackground!
+      backdropMat.uniforms.uTime.value = elapsedTotal;
+      backdropMat.uniforms.uMoodPrimary.value.setRGB(
+        mood.primary[0] / 255,
+        mood.primary[1] / 255,
+        mood.primary[2] / 255
+      );
+      backdropMat.uniforms.uMoodGlow.value.setRGB(
+        mood.glow[0] / 255,
+        mood.glow[1] / 255,
+        mood.glow[2] / 255
+      );
+      backdropMat.uniforms.uMoodHighlight.value.setRGB(
+        mood.highlight[0] / 255,
+        mood.highlight[1] / 255,
+        mood.highlight[2] / 255
+      );
+      backdropMat.uniforms.uHeroAlpha.value = heroWordmarkAlpha;
+      backdropMat.uniforms.uWorksAlpha.value = worksWordmarkAlpha;
+      wordmarkOverlayMat.uniforms.uHeroAlpha.value = heroWordmarkAlpha;
+      wordmarkOverlayMat.uniforms.uWorksAlpha.value = worksWordmarkAlpha;
+
+      _colCupHero.setRGB(mood.cupDeep[0] / 255, mood.cupDeep[1] / 255, mood.cupDeep[2] / 255);
+      _colCupEmissiveHero.setRGB(mood.cupMain[0] / 255, mood.cupMain[1] / 255, mood.cupMain[2] / 255);
+      _colKeyHero.setRGB(
+        0.5 + (mood.cupAccent[0] / 255) * 0.5,
+        0.5 + (mood.cupAccent[1] / 255) * 0.5,
+        0.5 + (mood.cupAccent[2] / 255) * 0.5
+      );
+      _colRimHero.setRGB(mood.cupAccent[0] / 255, mood.cupAccent[1] / 255, mood.cupAccent[2] / 255);
+      _colHemiHero.setRGB(
+        0.35 + (mood.cupMain[0] / 255) * 0.65,
+        0.35 + (mood.cupMain[1] / 255) * 0.65,
+        0.35 + (mood.cupMain[2] / 255) * 0.65
+      );
+      _colGroundHero.setRGB(mood.cupDeep[0] / 255, mood.cupDeep[1] / 255, mood.cupDeep[2] / 255);
+      _colSoftboxHero.setRGB(
+        0.4 + (mood.cupMain[0] / 255) * 0.6,
+        0.4 + (mood.cupMain[1] / 255) * 0.6,
+        0.4 + (mood.cupMain[2] / 255) * 0.6
+      );
+      _colPorcEmissiveHero.setRGB(
+        (mood.cupMain[0] / 255) * 0.55,
+        (mood.cupMain[1] / 255) * 0.55,
+        (mood.cupMain[2] / 255) * 0.55
+      );
+
+      heroLiquidGlassGroup.visible = useGlass && showSolid;
+      glassBackMat.uniforms.uOpacity.value = heroStyle * 0.85;
+      glassBackMat.uniforms.uAccentColor.value.copy(_colRimHero);
+      heroLiquidGlassMat.uniforms.uTime.value = elapsedTotal;
+      heroLiquidGlassMat.uniforms.uOpacity.value = heroStyle;
+      heroLiquidGlassMat.uniforms.uPrismBoost.value = worksIntroActive;
+      heroLiquidGlassMat.uniforms.uDeepColor.value.copy(_colCupHero);
+      heroLiquidGlassMat.uniforms.uMainColor.value.copy(_colCupEmissiveHero);
+      heroLiquidGlassMat.uniforms.uAccentColor.value.copy(_colRimHero);
+
+      // Smoothly transform the real 3D coffee cup into true TRANSLUCENT SMOKED GLASS on Home top & WORKS
+      // so the animated background, curved grid, AND all overlapping text clearly show straight through!
+      // Restores to 100% solid glossy ceramic once Featured Projects carousel begins.
+      const useTranslucentGlass = heroStyle > 0.02;
+      if (cupOuterMat.transparent !== useTranslucentGlass) {
+        cupOuterMat.transparent = useTranslucentGlass;
+        innerCeramicWallMat.transparent = useTranslucentGlass;
+        whitePorcelainMat.transparent = useTranslucentGlass;
+        coffeeLiquidMat.transparent = useTranslucentGlass;
+        cupOuterMat.needsUpdate = true;
+        innerCeramicWallMat.needsUpdate = true;
+        whitePorcelainMat.needsUpdate = true;
+        coffeeLiquidMat.needsUpdate = true;
+      }
+
+      // Clear out stacked opaque ceramic/coffee mud during HOME & WORKS so the single luminous
+      // frosted crystal glass shell lets the background grid, floating squares, AND overlapping text
+      // shine straight through like image_a2e26620.png! Restores smoothly to glossy solid ceramic for Featured Projects.
+      cupOuterMat.opacity = THREE.MathUtils.lerp(1.0, 0.08, heroStyle);
+      cupOuterMat.depthWrite = !useTranslucentGlass || heroStyle < 0.25;
+      innerCeramicWallMat.opacity = THREE.MathUtils.lerp(1.0, 0.06, heroStyle);
+      innerCeramicWallMat.depthWrite = !useTranslucentGlass || heroStyle < 0.25;
+      whitePorcelainMat.opacity = THREE.MathUtils.lerp(1.0, 0.44, heroStyle);
+      whitePorcelainMat.depthWrite = !useTranslucentGlass || heroStyle < 0.25;
+      coffeeLiquidMat.opacity = THREE.MathUtils.lerp(1.0, 0.14, heroStyle);
+      coffeeLiquidMat.depthWrite = !useTranslucentGlass || heroStyle < 0.25;
+
+      cupOuterMat.color.copy(_colCupClassic).lerp(_colCupHero, heroStyle);
+      cupOuterMat.color.lerp(_colCupEmissiveHero, heroStyle * 0.36);
+      cupOuterMat.emissive.copy(_colCupEmissiveOff).lerp(_colCupEmissiveHero, heroStyle);
+      cupOuterMat.emissiveIntensity = heroStyle * 0.56;
+      cupOuterMat.metalness = THREE.MathUtils.lerp(0.08, 0.62, heroStyle);
+      cupOuterMat.roughness = THREE.MathUtils.lerp(0.22, 0.10, heroStyle);
+      cupOuterMat.iridescence = heroStyle * 1.0;
+      cupOuterMat.envMapIntensity = THREE.MathUtils.lerp(
+        THREE.MathUtils.lerp(1.9, 0.95, backdropDim),
+        3.1,
+        heroStyle
+      );
+
+      whitePorcelainMat.emissive
+        .copy(_colPorcEmissiveClassic)
+        .lerp(_colPorcEmissiveHero, heroStyle);
+      whitePorcelainMat.emissiveIntensity = THREE.MathUtils.lerp(0.35, 0.85, heroStyle);
+      whitePorcelainMat.envMapIntensity = THREE.MathUtils.lerp(1.45, 0.95, backdropDim);
+
+      keyLight.color.copy(_colWhite).lerp(_colKeyHero, heroStyle);
+      rimLight.color.copy(_colWhite).lerp(_colRimHero, heroStyle);
+      overheadLight.color.copy(_colWhite).lerp(_colOverHero, heroStyle);
+      hemiLight.color.copy(_colWhite).lerp(_colHemiHero, heroStyle);
+      hemiLight.groundColor.copy(_colGroundClassic).lerp(_colGroundHero, heroStyle);
+
+      keyLight.intensity = THREE.MathUtils.lerp(2.9, 2.1, backdropDim) + heroStyle * 0.5;
+      rimLight.intensity = THREE.MathUtils.lerp(2.3, 1.45, backdropDim) + heroStyle * 1.25;
       overheadLight.intensity = THREE.MathUtils.lerp(2.8, 1.6, backdropDim);
-      hemiLight.intensity = THREE.MathUtils.lerp(0.85, 0.55, backdropDim);
+      hemiLight.intensity = THREE.MathUtils.lerp(0.85, 0.55, backdropDim) + heroStyle * 0.35;
       if (!isSoftwareGl && softboxLights.length >= 2) {
+        softboxLights[0].color.copy(_colWhite).lerp(_colSoftboxHero, heroStyle);
+        softboxLights[1].color.copy(_colWhite).lerp(_colRimHero, heroStyle);
         softboxLights[0].intensity = THREE.MathUtils.lerp(4.2, 2.3, backdropDim);
         softboxLights[1].intensity = THREE.MathUtils.lerp(3.4, 1.8, backdropDim);
       }
 
-      // Hot steam fades out gently once the featured carousel starts
-      const steamVisibility = 1 - THREE.MathUtils.smoothstep(p, 0.04, 0.12);
+      // Hot steam fades out gently once the user starts scrolling into WORKS
+      const steamVisibility = 1 - THREE.MathUtils.smoothstep(p, 0.025, 0.068);
       for (let i = 0; i < STEAM_COUNT; i++) {
         const pt = steamParticles[i];
         pt.age += delta;
@@ -2260,11 +3042,11 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         pt.mat.opacity = pt.peakOpacity * fadeIn * fadeOut * steamVisibility;
       }
 
-      // 1. Curved 3D Featured Projects Carousel (p: 0.05 -> 0.25)
+      // 1. Curved 3D Featured Projects Carousel (p: 0.125 -> 0.255)
       let featIdx = -1;
       let featAlpha = 0;
       if (cardCount > 0) {
-        const scrollT = THREE.MathUtils.clamp((p - 0.06) / 0.18, 0, 1);
+        const scrollT = THREE.MathUtils.clamp((p - 0.13) / 0.115, 0, 1);
         const minPos = -1.12;
         const maxPos = Math.max(0, cardCount - 0.92);
         const carouselPos = THREE.MathUtils.lerp(minPos, maxPos, scrollT);
@@ -2430,7 +3212,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       if (onTimelineChangeRef.current) {
         const theme: 'dark' | 'light' = p >= 0.28 && p < 0.55 ? 'light' : 'dark';
         const sectionLabel =
-          p < 0.06
+          p < 0.042
             ? 'HOME'
             : p < 0.26
             ? 'WORKS'
@@ -2525,7 +3307,28 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         );
       }
 
-      renderer.render(scene, camera);
+      if (useGlass && showSolid) {
+        // Pass 1: Render live mood grid + pixel-exact CODENCOFFEE / halftone WORKS into offscreen backdropRT
+        renderer.autoClear = true;
+        renderer.setRenderTarget(backdropRT);
+        renderer.clear();
+        renderer.render(backdropScene, backdropCam);
+        renderer.setRenderTarget(null);
+
+        // Pass 2: Transparent screen clear + exact aligned wordmark behind the 3D glass cup
+        renderer.autoClear = false;
+        renderer.clear();
+        if (wordmarkVisible) {
+          renderer.render(wordmarkOverlayScene, backdropCam);
+          renderer.clearDepth();
+        }
+        // Pass 3: Render refractive optical-glass 3D coffee cup (samples backdropRT for real letter refraction!)
+        renderer.render(scene, camera);
+        renderer.autoClear = true;
+      } else {
+        renderer.autoClear = true;
+        renderer.render(scene, camera);
+      }
 
       if (isSoftwareGl) {
         afterDraw(tick);
@@ -2550,6 +3353,8 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         resizeObserver.disconnect();
       }
 
+      isFontsCancelled = true;
+      backdropRT.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       textures.forEach((t) => t.dispose());
