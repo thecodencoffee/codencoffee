@@ -21,12 +21,16 @@ export interface GitHubPublicDataResult {
   error: string | null;
 }
 
-export function readCachedGitHubData(): GitHubPublicDataResult | null {
+interface StoredGitHubCache extends GitHubPublicDataResult {
+  fetchedAt?: number;
+}
+
+function readRawCachedGitHub(): StoredGitHubCache | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(GITHUB_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<GitHubPublicDataResult>;
+    const parsed = JSON.parse(raw) as Partial<StoredGitHubCache>;
     const repos = (Array.isArray(parsed.repos) ? parsed.repos : []).filter(
       (repo) => repo && repo.private === false && repo.visibility !== 'private'
     );
@@ -44,10 +48,23 @@ export function readCachedGitHubData(): GitHubPublicDataResult | null {
       events,
       totalStars,
       error: null,
+      fetchedAt: typeof parsed.fetchedAt === 'number' ? parsed.fetchedAt : 0,
     };
   } catch {
     return null;
   }
+}
+
+export function readCachedGitHubData(): GitHubPublicDataResult | null {
+  const cached = readRawCachedGitHub();
+  if (!cached) return null;
+  return {
+    profile: cached.profile,
+    repos: cached.repos,
+    events: cached.events,
+    totalStars: cached.totalStars,
+    error: null,
+  };
 }
 
 export function writeCachedGitHubData(data: GitHubPublicDataResult): void {
@@ -67,6 +84,7 @@ export function writeCachedGitHubData(data: GitHubPublicDataResult): void {
         repos: publicOnlyRepos,
         events: publicOnlyEvents,
         totalStars: data.totalStars,
+        fetchedAt: Date.now(),
       })
     );
   } catch {
@@ -76,12 +94,11 @@ export function writeCachedGitHubData(data: GitHubPublicDataResult): void {
 
 /**
  * Fetches public profile and strictly PUBLIC-ONLY repositories from GitHub API.
- * Uses server-side /api/github proxy first (for Vercel private GITHUB_TOKEN Secret),
- * then falls back to parallel direct GitHub REST API requests.
  */
 let proxyUnavailable = false;
 
 export async function fetchGitHubPublicData(): Promise<GitHubPublicDataResult> {
+  const cached = readRawCachedGitHub();
   const envToken =
     (typeof import.meta !== 'undefined' &&
       import.meta.env &&
@@ -273,6 +290,15 @@ export async function fetchGitHubPublicData(): Promise<GitHubPublicDataResult> {
     writeCachedGitHubData(result);
     return result;
   } catch (err) {
+    if (cached) {
+      return {
+        profile: cached.profile,
+        repos: cached.repos,
+        events: cached.events,
+        totalStars: cached.totalStars,
+        error: null,
+      };
+    }
     return {
       profile: null,
       repos: [],

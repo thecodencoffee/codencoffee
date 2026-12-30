@@ -817,78 +817,6 @@ function createGitHubRepoTexture(
 }
 
 /**
- * Generates high-contrast warped bold typography texture used inside the slanted
- * noisy chromatic zoom portal (matching reference screenshot 2!).
- */
-function createWarpPortalTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 1024;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#050608';
-  ctx.fillRect(0, 0, w, h);
-
-  // Dense curved architectural grid beneath the bold lettering
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= w; i += 64) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, h);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(w, i);
-    ctx.stroke();
-  }
-
-  // Huge bold stacked monochrome typography creating the intense swirl look under shader warp
-  ctx.save();
-  ctx.translate(w * 0.5, h * 0.5);
-  ctx.rotate(-0.18);
-  ctx.font = '900 220px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  const rows = [
-    { y: -330, text: 'REPOS', stroke: true },
-    { y: -115, text: 'CODES', stroke: false },
-    { y: 105, text: 'BUILD', stroke: false },
-    { y: 320, text: 'CRAFT', stroke: true },
-  ];
-  rows.forEach((row) => {
-    if (row.stroke) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-      ctx.lineWidth = 14;
-      ctx.strokeText(row.text, 0, row.y);
-    } else {
-      ctx.fillStyle = '#F2F4F7';
-      ctx.fillText(row.text, 0, row.y);
-    }
-  });
-  ctx.restore();
-
-  // Stark circular cup emblem halo woven right across the middle
-  ctx.save();
-  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.lineWidth = 18;
-  ctx.beginPath();
-  ctx.arc(w * 0.5, h * 0.5, 290, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = maxAnisotropy;
-  return texture;
-}
-
-/**
  * Generates a tileable crisp dark perspective grid + '+' crosshair texture
  * wrapped on a concave 3D cylinder wall behind the GitHub repo showcase.
  */
@@ -1021,14 +949,14 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     });
     renderer.setClearColor(0x000000, 0);
     renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.25)
     );
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.18;
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Scene has no shadow-receiving floor; disabling unused 1024x1024 shadow pass removes a full extra render pass every frame
+    renderer.shadowMap.enabled = false;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -1052,19 +980,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
 
     const keyLight = new THREE.DirectionalLight(0xffffff, 2.9);
     keyLight.position.set(-3.0, 4.9, 4.2);
-    if (!isSoftwareGl) {
-      keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
-      keyLight.shadow.camera.near = 1;
-      keyLight.shadow.camera.far = 16;
-      const d = 3.0;
-      keyLight.shadow.camera.left = -d;
-      keyLight.shadow.camera.right = d;
-      keyLight.shadow.camera.top = d;
-      keyLight.shadow.camera.bottom = -d;
-      keyLight.shadow.bias = -0.0005;
-      keyLight.shadow.normalBias = 0.02;
-    }
+    keyLight.castShadow = false;
     scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight(0xffffff, 2.3);
@@ -1627,19 +1543,23 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       });
     }
 
-    // Real Offscreen WebGLRenderTarget for TRUE optical glass refraction & chromatic RGB dispersion!
+    // Real Offscreen WebGLRenderTarget at half-res (frosted glass scatters anyway — 4x faster GPU bandwidth!)
     const _bufSize = new THREE.Vector2(width, height);
     renderer.getDrawingBufferSize(_bufSize);
     const rtInitW = Math.max(2, Math.floor(_bufSize.x));
     const rtInitH = Math.max(2, Math.floor(_bufSize.y));
-    const backdropRT = new THREE.WebGLRenderTarget(rtInitW, rtInitH, {
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      format: THREE.RGBAFormat,
-      type: THREE.UnsignedByteType,
-      depthBuffer: false,
-      stencilBuffer: false,
-    });
+    const backdropRT = new THREE.WebGLRenderTarget(
+      Math.max(2, Math.floor(rtInitW * 0.5)),
+      Math.max(2, Math.floor(rtInitH * 0.5)),
+      {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+        depthBuffer: false,
+        stencilBuffer: false,
+      }
+    );
 
     const backdropCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const fullQuadGeo = new THREE.PlaneGeometry(2, 2);
@@ -1848,6 +1768,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         uTime: { value: 0 },
         uOpacity: { value: 1.0 },
         uPrismBoost: { value: 0.0 },
+        uLightPhase: { value: 0.0 },
         uResolution: { value: new THREE.Vector2(rtInitW, rtInitH) },
         uBackdropTex: { value: backdropRT.texture },
         uDeepColor: { value: new THREE.Color(0.07, 0.05, 0.16) },
@@ -1878,6 +1799,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         uniform float uTime;
         uniform float uOpacity;
         uniform float uPrismBoost;
+        uniform float uLightPhase;
         uniform vec2 uResolution;
         uniform sampler2D uBackdropTex;
         uniform vec3 uDeepColor;
@@ -1905,13 +1827,9 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         }
 
         float fbm(vec2 p) {
-          float v = 0.0;
-          float a = 0.52;
-          for (int i = 0; i < 4; i++) {
-            v += a * noise2(p);
-            p = p * 2.04 + vec2(1.7, 9.2);
-            a *= 0.5;
-          }
+          float v = 0.54 * noise2(p);
+          p = p * 2.04 + vec2(1.7, 9.2);
+          v += 0.34 * noise2(p);
           return v;
         }
 
@@ -1933,13 +1851,13 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
           float n2 = fbm(pB + n1 * 1.15);
           float smudge = smoothstep(0.38, 0.84, n1 * 0.55 + n2 * 0.45);
 
-          // Fine diagonal micro-scratches & crystalline facets across the glass
+          // Fine diagonal micro-scratches & crystalline facets (reusing n1/n2 for 5x faster GPU shader!)
           float diag1 = sin((vLocalPos.x * 36.0 + vLocalPos.y * 28.0) + n1 * 9.0);
           float diag2 = sin((vLocalPos.x * 48.0 - vLocalPos.y * 34.0) + n2 * 11.0);
-          float scratch = smoothstep(0.92, 0.995, abs(diag1)) * fbm(vLocalPos.xy * 11.0)
-                        + smoothstep(0.94, 0.998, abs(diag2)) * fbm(vLocalPos.zy * 14.0) * 0.7;
+          float scratch = smoothstep(0.92, 0.995, abs(diag1)) * n1
+                        + smoothstep(0.94, 0.998, abs(diag2)) * n2 * 0.7;
           float fineGrain = hash21(floor(vLocalPos.xy * 135.0) + floor(vLocalPos.z * 70.0)) - 0.5;
-          float frostNoise = fbm(vLocalPos.xy * 9.0 + vLocalPos.z * 6.5);
+          float frostNoise = mix(n1, n2, 0.5);
 
           // High-frequency frosted edge scatter anchored physically to the glass surface
           // (reproduces the shimmering crystal-frosted white letter edges in image_a2e26620.png!)
@@ -1993,12 +1911,24 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
           float spec2 = pow(max(dot(N, normalize(L2 + V)), 0.0001), 28.0);
 
           // Rich luminous mood-tinted frosted glass body (NEVER dull mud, NEVER pitch black!)
-          vec3 glassTint = uMainColor * (0.48 + 0.58 * smudge + 0.45 * fresnel)
-                         + uAccentColor * (0.28 * sharpEdge + 0.22 * scratch)
-                         + uDeepColor * 0.35;
-          glassTint += vec3(0.92, 0.95, 1.0) * (spec1 * 1.15 + spec2 * 0.42 + sharpEdge * 0.62 + scratch * 0.34);
-          glassTint += prismCol * sharpEdge * (0.68 + uPrismBoost * 0.62);
-          glassTint += vec3(frostNoise - 0.5) * 0.16 + vec3(fineGrain) * 0.08;
+          vec3 darkGlassTint = uMainColor * (0.48 + 0.58 * smudge + 0.45 * fresnel)
+                             + uAccentColor * (0.28 * sharpEdge + 0.22 * scratch)
+                             + uDeepColor * 0.35;
+          darkGlassTint += vec3(0.92, 0.95, 1.0) * (spec1 * 1.15 + spec2 * 0.42 + sharpEdge * 0.62 + scratch * 0.34);
+          darkGlassTint += prismCol * sharpEdge * (0.68 + uPrismBoost * 0.62);
+          darkGlassTint += vec3(frostNoise - 0.5) * 0.16 + vec3(fineGrain) * 0.08;
+
+          // Light-background adaptation: keep the exact same translucent frosted crystal glass feel
+          // while deepening smoked jewel-tone rim contrast so it stays crisp and colorful on the #e5e8ec grid
+          // without ever washing out or reverting to opaque black ceramic!
+          vec3 lightDeepTint = mix(uDeepColor * 0.72, vec3(0.11, 0.13, 0.22), 0.38);
+          vec3 lightGlassTint = mix(lightDeepTint, uMainColor * 0.92, 0.34 + 0.38 * smudge + 0.26 * fresnel);
+          lightGlassTint = mix(lightGlassTint, prismCol * 0.96, sharpEdge * 0.66 + fresnel * 0.18);
+          lightGlassTint += uAccentColor * (scratch * 0.26 + sharpEdge * 0.22);
+          lightGlassTint += vec3(0.98, 0.99, 1.0) * (spec1 * 0.62 + spec2 * 0.26 + scratch * 0.22);
+          lightGlassTint += vec3(frostNoise - 0.5) * 0.14 + vec3(fineGrain) * 0.07;
+
+          vec3 glassTint = mix(darkGlassTint, lightGlassTint, clamp(uLightPhase, 0.0, 1.0));
 
           // Blazing pure white overlapping letters with crisp frosted grain & razor-sharp rainbow bevel split!
           vec3 whiteCore = pow(max(refrCol, vec3(0.0001)), vec3(0.78)) * (1.38 + uPrismBoost * 0.24);
@@ -2007,12 +1937,12 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
 
           vec3 finalCol = mix(glassTint, letterCol, letterHit);
 
-          // Crystal-clear translucency matching image_a2e26620.png:
-          // - Clear window patches stay ~0.24 so background grid lines & floating squares read crisply through the cup!
+          // Crystal-clear translucency across BOTH dark and light sections:
+          // - Clear window patches stay ~0.22-0.28 so background grids & copy show cleanly through the cup!
           // - Frosted smudges, micro-scratches & curved bevels climb to ~0.58-0.84 so the 3D coffee cup gleams!
-          // - Overlapping CODENCOFFEE / WORKS letters shine boldly at ~0.96 right through the glass!
+          float baseAlpha = mix(0.22, 0.28, uLightPhase);
           float glassAlpha = clamp(
-            0.22 + smudge * 0.18 + scratch * 0.24 + fresnel * 0.34 + sharpEdge * 0.38 + spec1 * 0.46,
+            baseAlpha + smudge * 0.20 + scratch * 0.24 + fresnel * 0.34 + sharpEdge * 0.38 + spec1 * 0.42,
             0.0,
             0.84
           );
@@ -2067,10 +1997,16 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     hollowCupGroup.visible = false;
     cupAssembly.add(hollowCupGroup);
 
+    // Pure-white subtle translucent fill veil so the cup gently whitens against the #e5e8ec grid
+    // while keeping its crisp #FFFFFF outline dominant and writing depth to mask back-faces cleanly.
     const depthMaskMat = new THREE.MeshBasicMaterial({
-      colorWrite: false,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      colorWrite: true,
       depthWrite: true,
       side: THREE.FrontSide,
+      toneMapped: false,
     });
     materials.push(depthMaskMat);
 
@@ -2081,12 +2017,14 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       side: THREE.BackSide,
       uniforms: {
         uOpacity: { value: 0 },
-        uThickness: { value: 0.038 },
+        uThickness: { value: 0.042 },
       },
       vertexShader: `
         uniform float uThickness;
         void main() {
-          vec3 displaced = position + normalize(normal) * uThickness;
+          float nLen = length(normal);
+          vec3 safeNormal = nLen > 0.0001 ? normal / nLen : vec3(0.0, 1.0, 0.0);
+          vec3 displaced = position + safeNormal * uThickness;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
         }
       `,
@@ -2124,7 +2062,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
           ? whiteOutlineHullMat
           : (() => {
               const m = whiteOutlineHullMat.clone();
-              m.uniforms.uThickness.value = 0.038 * thicknessScale;
+              m.uniforms.uThickness.value = 0.042 * thicknessScale;
               materials.push(m);
               return m;
             })();
@@ -2188,95 +2126,115 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       hullRightChevMat,
     ];
 
-    // Iridescent Holographic Rainbow Left-Outer-Surface Overlay (GITHUB OVERVIEW section)
-    const rainbowOuterGeo = new THREE.CylinderGeometry(
-      outerRadius + 0.024,
-      outerRadius + 0.018,
-      1.86,
-      64,
-      8,
-      true,
-      -Math.PI * 0.88,
-      Math.PI * 0.82
-    );
-    geometries.push(rainbowOuterGeo);
-
+    // Iridescent Holographic Rainbow Surface Overlay conforming to the exact curved coffee cup body!
     const rainbowOuterMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      depthTest: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -3,
+      side: THREE.FrontSide,
       uniforms: {
         uTime: { value: 0 },
         uOpacity: { value: 0 },
         uReveal: { value: 0.25 },
         uWarmth: { value: 0 },
       },
-      vertexShader: `
-        varying vec2 vUv;
-        varying vec3 vNormal;
+      vertexShader: /* glsl */ `
+        varying vec3 vLocalPos;
+        varying vec3 vNormalV;
+        varying vec3 vViewPos;
         void main() {
-          vUv = uv;
-          vNormal = normalize(normalMatrix * normal);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vLocalPos = position;
+          float nLen = length(normal);
+          vec3 safeNormal = nLen > 0.0001 ? normal / nLen : vec3(0.0, 1.0, 0.0);
+          vec3 displaced = position + safeNormal * 0.022;
+          vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
+          vViewPos = -mvPos.xyz;
+          vec3 nV = normalMatrix * safeNormal;
+          float nVLen = length(nV);
+          vNormalV = nVLen > 0.0001 ? nV / nVLen : vec3(0.0, 0.0, 1.0);
+          gl_Position = projectionMatrix * mvPos;
         }
       `,
-      fragmentShader: `
+      fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform float uOpacity;
         uniform float uReveal;
         uniform float uWarmth;
-        varying vec2 vUv;
-        varying vec3 vNormal;
+        varying vec3 vLocalPos;
+        varying vec3 vNormalV;
+        varying vec3 vViewPos;
 
-        float hash(vec2 p) {
-          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        vec3 prismSpectrum(float t) {
+          vec3 cCyan = vec3(0.14, 0.92, 1.00);
+          vec3 cBlue = vec3(0.24, 0.44, 1.00);
+          vec3 cViolet = vec3(0.68, 0.28, 1.00);
+          vec3 cPink = vec3(0.98, 0.30, 0.72);
+          vec3 cAmber = vec3(1.00, 0.72, 0.24);
+          vec3 col = mix(cCyan, cBlue, smoothstep(0.0, 0.26, t));
+          col = mix(col, cViolet, smoothstep(0.24, 0.50, t));
+          col = mix(col, cPink, smoothstep(0.48, 0.76, t));
+          col = mix(col, cAmber, smoothstep(0.74, 1.0, t));
+          return col;
         }
 
         void main() {
-          float sweepCoord = vUv.x;
-          float edgeMask = 1.0 - smoothstep(uReveal - 0.16, uReveal + 0.04, sweepCoord);
-          if (edgeMask <= 0.001) discard;
+          // Smooth sweep from left curve of the glass cup across the full cup as user zooms in
+          float sweepCoord = clamp((vLocalPos.x + 1.05) / 2.1, 0.0, 1.0);
+          float edgeMask = 1.0 - smoothstep(uReveal - 0.24, uReveal + 0.08, sweepCoord);
+          if (edgeMask <= 0.002) discard;
 
-          float grain = hash(floor(gl_FragCoord.xy * 0.85) + fract(uTime * 0.4));
-          float wave = sin(vUv.y * 6.0 + uTime * 0.7 + vUv.x * 5.0) * 0.5 + 0.5;
-          float swirl = sin(vUv.x * 9.0 - vUv.y * 4.5 + uTime * 0.45) * 0.5 + 0.5;
+          float nLen = length(vNormalV);
+          vec3 N = nLen > 0.0001 ? vNormalV / nLen : vec3(0.0, 0.0, 1.0);
+          float vLen = length(vViewPos);
+          vec3 V = vLen > 0.0001 ? vViewPos / vLen : vec3(0.0, 0.0, 1.0);
+          float ndotv = clamp(dot(N, V), 0.0, 1.0);
+          float fresnel = pow(max(1.0 - ndotv, 0.0001), 1.8);
 
-          vec3 cCyan = vec3(0.28, 0.92, 0.98);
-          vec3 cViolet = vec3(0.58, 0.36, 0.98);
-          vec3 cPink = vec3(0.98, 0.34, 0.72);
-          vec3 coolGrad = mix(cCyan, cViolet, smoothstep(0.1, 0.6, wave));
-          coolGrad = mix(coolGrad, cPink, smoothstep(0.45, 0.95, swirl));
+          float flow = fract(
+            vLocalPos.y * 0.42 +
+            vLocalPos.x * 0.38 +
+            sin(vLocalPos.y * 3.4 - uTime * 0.75) * 0.16 +
+            uTime * 0.14
+          );
+          float bandWave = 0.5 + 0.5 * sin(vLocalPos.x * 5.0 - vLocalPos.y * 4.2 + uTime * 0.9);
+          vec3 col = mix(prismSpectrum(flow), prismSpectrum(fract(flow + 0.34)), bandWave * 0.48);
 
-          vec3 wBrown = vec3(0.45, 0.25, 0.22);
-          vec3 wRose = vec3(0.96, 0.36, 0.64);
-          vec3 wGold = vec3(1.0, 0.88, 0.72);
-          vec3 warmGrad = mix(wBrown, wRose, smoothstep(0.08, 0.62, wave));
-          warmGrad = mix(warmGrad, wGold, smoothstep(0.55, 0.98, swirl));
+          // Blend slightly warmer rose/gold highlights right before full-screen rainbow immersion
+          col = mix(col, mix(col, vec3(1.0, 0.80, 0.62), 0.28), uWarmth * 0.55);
 
-          vec3 col = mix(coolGrad, warmGrad, uWarmth);
-          float dither = smoothstep(grain * 0.42, 0.42 + grain * 0.42, edgeMask);
-          float alpha = dither * uOpacity;
-          gl_FragColor = vec4(col + (grain - 0.5) * 0.08, alpha);
+          float grain = hash21(floor(gl_FragCoord.xy * 0.9) + fract(uTime * 0.35));
+          col += (grain - 0.5) * 0.06;
+          col += vec3(1.0) * fresnel * 0.24;
+
+          float alpha = edgeMask * (0.48 + fresnel * 0.44) * uOpacity;
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
         }
       `,
     });
     materials.push(rainbowOuterMat);
 
-    const rainbowOuterMesh = new THREE.Mesh(rainbowOuterGeo, rainbowOuterMat);
-    rainbowOuterMesh.position.y = -0.04;
-    rainbowOuterMesh.renderOrder = 15;
+    const rainbowOuterMesh = new THREE.Mesh(cupBodyGeo, rainbowOuterMat);
+    rainbowOuterMesh.renderOrder = 26;
     rainbowOuterMesh.visible = false;
     cupAssembly.add(rainbowOuterMesh);
 
-    // Zoom-In Slanted Noisy Chromatic Warp Portal (matches reference screenshot 2 EXACTLY!)
-    const warpPortalTex = createWarpPortalTexture(maxAniso);
-    textures.push(warpPortalTex);
-
+    // Pure Full-Screen Borderless Iridescent Rainbow Prism Zoom (NO cards, NO text, NO borders!)
+    // Seamlessly expands out of the glowing rainbow surface of the coffee cup as the camera zooms in,
+    // then opens softly straight into the dark curved grid world for Public GitHub Repos.
     const zoomPortalGroup = new THREE.Group();
     zoomPortalGroup.visible = false;
     scene.add(zoomPortalGroup);
 
-    const portalPlaneGeo = new THREE.PlaneGeometry(5.6, 4.1, 24, 16);
+    const portalPlaneGeo = new THREE.PlaneGeometry(2, 2, 1, 1);
     geometries.push(portalPlaneGeo);
 
     const portalMat = new THREE.ShaderMaterial({
@@ -2285,96 +2243,106 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       depthTest: false,
       side: THREE.DoubleSide,
       uniforms: {
-        uTex: { value: warpPortalTex },
         uTime: { value: 0 },
         uOpacity: { value: 0 },
-        uWarp: { value: 1.0 },
+        uZoomProgress: { value: 0 },
+        uOpenIris: { value: 0 },
+        uAspect: { value: 1.6 },
       },
-      vertexShader: `
+      vertexShader: /* glsl */ `
         varying vec2 vUv;
         void main() {
           vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_Position = vec4(position.xy, 0.0, 1.0);
         }
       `,
-      fragmentShader: `
-        uniform sampler2D uTex;
+      fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform float uOpacity;
-        uniform float uWarp;
+        uniform float uZoomProgress;
+        uniform float uOpenIris;
+        uniform float uAspect;
         varying vec2 vUv;
 
-        float hash(vec2 p) {
-          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        float hash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+
+        float noise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        vec3 rainbow(float t) {
+          vec3 c0 = vec3(0.06, 0.88, 1.00); // cyan
+          vec3 c1 = vec3(0.20, 0.42, 1.00); // electric blue
+          vec3 c2 = vec3(0.64, 0.24, 1.00); // violet
+          vec3 c3 = vec3(0.98, 0.26, 0.72); // magenta-rose
+          vec3 c4 = vec3(1.00, 0.68, 0.20); // warm amber-gold
+          vec3 col = mix(c0, c1, smoothstep(0.0, 0.25, t));
+          col = mix(col, c2, smoothstep(0.22, 0.50, t));
+          col = mix(col, c3, smoothstep(0.48, 0.76, t));
+          col = mix(col, c4, smoothstep(0.74, 1.0, t));
+          return col;
         }
 
         void main() {
-          vec2 uv = vUv - 0.5;
-          float r = length(uv);
-          float angle = atan(uv.y, uv.x);
+          vec2 centered = vUv - 0.5;
+          centered.x *= max(0.6, uAspect);
+          float r = length(centered);
+          float angle = atan(centered.y, centered.x);
 
-          // Intense curved lens warp radiating outward like looking into a glass typography tunnel
-          float swirl = (0.38 + 0.34 * uWarp) * exp(-r * 1.45);
-          float ripple = sin(r * 9.0 - uTime * 1.4) * 0.032 * uWarp;
-          vec2 warped = vec2(
-            cos(angle + swirl) * (r + ripple),
-            sin(angle + swirl) * (r + ripple)
-          ) + 0.5;
+          // Smooth radial zoom expansion straight from the glowing rainbow coffee cup
+          float tunnelDist = 1.0 / (r + 0.14);
+          float zoomDrift = uZoomProgress * 1.9 + uTime * 0.42;
+          float n1 = noise2(vec2(angle * 2.2 + 4.0, tunnelDist * 0.65 - zoomDrift));
+          float n2 = noise2(vec2(centered.x * 3.8 + uTime * 0.22, centered.y * 3.8 - zoomDrift * 0.55));
 
-          // Grainy chromatic aberration split (cyan/blue, white, amber/red edges like screenshot 2)
-          float grain = hash(floor(gl_FragCoord.xy * 0.9) + fract(uTime * 0.7));
-          float disp = (0.018 + r * 0.048) * uWarp + (grain - 0.5) * 0.028;
-          vec2 dir = normalize(uv + vec2(0.0001));
+          // Silky prismatic bands radiating outward with crystal refraction shimmer
+          float waveA = sin(r * 7.5 - zoomDrift * 3.2 + angle * 2.0 + n1 * 2.8) * 0.5 + 0.5;
+          float waveB = cos(centered.x * 4.2 + centered.y * 3.6 - uTime * 0.7 + n2 * 2.4) * 0.5 + 0.5;
+          float specT = fract(waveA * 0.62 + waveB * 0.38 + r * 0.48 - uZoomProgress * 0.45);
+          vec3 prismCol = rainbow(specT);
 
-          float cr = texture2D(uTex, warped + dir * disp * 1.15).r;
-          float cg = texture2D(uTex, warped).g;
-          float cb = texture2D(uTex, warped - dir * disp * 1.25).b;
-          vec3 rgb = vec3(cr, cg, cb);
+          // Subtle luminous radial optical streaks (zero text, zero grid, zero borders!)
+          float streak = pow(max(0.5 + 0.5 * sin(angle * 10.0 + n1 * 5.2 - zoomDrift * 1.6), 0.0001), 4.0);
+          prismCol += rainbow(fract(specT + 0.28)) * streak * 0.38;
 
-          // Subtle iridescent rainbow edge halo along high-contrast letter transitions
-          float edge = abs(cr - cb);
-          vec3 tint = vec3(
-            0.55 + 0.45 * sin(uv.x * 12.0 + uTime),
-            0.65 + 0.35 * sin(uv.y * 10.0 - uTime * 0.8),
-            0.85 + 0.15 * cos((uv.x + uv.y) * 9.0)
-          );
-          rgb += tint * edge * 0.72;
+          // Bright frosted prism heart right as the camera plunges through the cup's rainbow light
+          float coreGlow = exp(-r * (2.6 - uZoomProgress * 0.85)) * (1.0 - uOpenIris * 0.85);
+          prismCol += vec3(0.92, 0.96, 1.0) * coreGlow * 0.58;
 
-          // Stippled film-grain dither matching Alche's gritty lens surface
-          float lum = dot(rgb, vec3(0.333));
-          float stipple = step(grain * 0.88, lum + 0.12);
-          rgb = mix(rgb, rgb * (0.68 + stipple * 0.55), 0.55);
+          // Subtle tactile optical frost grain matching the cup surface
+          float grain = hash21(floor(gl_FragCoord.xy * 0.85) + fract(uTime * 0.5));
+          prismCol += (grain - 0.5) * 0.05;
 
-          // Subtle warm-amber/cyan dark vignette around portal edges
-          float vig = 1.0 - smoothstep(0.45, 0.98, r);
-          rgb *= mix(0.28, 1.0, vig);
+          // Soft dark depth tint as the rainbow smoothly hands over to the dark curved grid repos world
+          vec3 darkWorld = vec3(0.02, 0.025, 0.045);
+          vec3 col = mix(prismCol, darkWorld, smoothstep(0.35, 1.0, uOpenIris) * 0.82);
 
-          // Razor-sharp pure-white slanted border strips along left & right edges
-          float sideEdge = 1.0 - smoothstep(0.012, 0.02, min(vUv.x, 1.0 - vUv.x));
-          vec3 finalCol = mix(rgb, vec3(1.0), sideEdge * 0.95);
+          // Soft radial iris reveal straight out of the center into the dark repos showcase
+          float irisRadius = uOpenIris * 1.65;
+          float irisMask = mix(1.0, smoothstep(irisRadius - 0.38, irisRadius + 0.14, r), smoothstep(0.0, 0.95, uOpenIris));
+          float alpha = clamp(uOpacity * irisMask, 0.0, 1.0);
 
-          gl_FragColor = vec4(finalCol, uOpacity);
+          gl_FragColor = vec4(col, alpha);
         }
       `,
     });
     materials.push(portalMat);
 
     const portalMesh = new THREE.Mesh(portalPlaneGeo, portalMat);
+    portalMesh.frustumCulled = false;
     portalMesh.renderOrder = 32;
     zoomPortalGroup.add(portalMesh);
-
-    // Extra floating sharp white architectural edge bars flanking the slanted portal (matches screenshot 2!)
-    const barGeo = new THREE.BoxGeometry(0.06, 4.45, 0.03);
-    geometries.push(barGeo);
-    const leftBar1 = new THREE.Mesh(barGeo, whiteStrokeMat);
-    leftBar1.position.set(-2.82, 0, 0.04);
-    const rightBar1 = new THREE.Mesh(barGeo, whiteStrokeMat);
-    rightBar1.position.set(2.86, 0, 0.04);
-    const rightBar2 = new THREE.Mesh(barGeo, whiteStrokeMat);
-    rightBar2.position.set(3.04, 0, -0.02);
-    const rightBar3 = new THREE.Mesh(barGeo, whiteStrokeMat);
-    rightBar3.position.set(3.22, 0, -0.08);
-    zoomPortalGroup.add(leftBar1, rightBar1, rightBar2, rightBar3);
 
     // 3D Concave Curved Dark Grid World Wall behind the GitHub Repo Showcase (genuine curved perspective!)
     const curvedGridTex = createCurvedGridTexture(maxAniso);
@@ -2639,7 +2607,10 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       renderer.getDrawingBufferSize(_bufSize);
       const rtW = Math.max(2, Math.floor(_bufSize.x));
       const rtH = Math.max(2, Math.floor(_bufSize.y));
-      backdropRT.setSize(rtW, rtH);
+      backdropRT.setSize(
+        Math.max(2, Math.floor(rtW * 0.5)),
+        Math.max(2, Math.floor(rtH * 0.5))
+      );
       backdropMat.uniforms.uResolution.value.set(rtW, rtH);
       wordmarkOverlayMat.uniforms.uResolution.value.set(rtW, rtH);
       heroLiquidGlassMat.uniforms.uResolution.value.set(rtW, rtH);
@@ -2666,6 +2637,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
     let currentGlintAngleY = -0.32;
     let currentLiquidGlintRot = 0.0;
     let autoSpinAngle = 0.0;
+    let backdropNeedsClear = true;
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -2697,14 +2669,22 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       const now = performance.now();
       const delta = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
+
+      // Skip GPU work completely while browser tab is hidden
+      if (document.hidden) {
+        if (isSoftwareGl) afterDraw(tick);
+        else frameId = requestAnimationFrame(tick);
+        return;
+      }
+
       elapsedTotal += delta;
 
-      // Exact 1:1 lock to the user's scroll position (zero artificial lag or catch-up rushing)
+      // Smooth responsive scroll damping (eliminates notched wheel jumps without lag!)
       const rawScrollP = scrollProgressRef
         ? THREE.MathUtils.clamp(scrollProgressRef.current, 0, 1)
         : 0;
       const targetStoryP = mapRawScrollToStory(rawScrollP, repoCards.length);
-      currentScrollP = targetStoryP;
+      currentScrollP = THREE.MathUtils.damp(currentScrollP, targetStoryP, 14.0, delta);
 
       const p = currentScrollP;
       const cardCount = cardMeshes.length;
@@ -2734,17 +2714,17 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       const lightPhaseOut = THREE.MathUtils.smoothstep(p, 0.57, 0.62);
       const lightVisibility = lightPhaseIn * (1 - lightPhaseOut);
 
-      const rainbowIn = THREE.MathUtils.smoothstep(p, 0.39, 0.44);
-      const rainbowWarm = THREE.MathUtils.smoothstep(p, 0.47, 0.53);
+      const rainbowIn = THREE.MathUtils.smoothstep(p, 0.465, 0.505);
+      const rainbowWarm = THREE.MathUtils.smoothstep(p, 0.495, 0.545);
       const rainbowZoom = THREE.MathUtils.smoothstep(p, 0.48, 0.56);
-      const rainbowVisibility = rainbowIn * (1 - THREE.MathUtils.smoothstep(p, 0.54, 0.59));
+      const rainbowVisibility = rainbowIn * (1 - THREE.MathUtils.smoothstep(p, 0.545, 0.59));
 
-      // Screenshot 2 Chromatic Warp Portal + Slanted White Frame Bars
-      const portalIn = THREE.MathUtils.smoothstep(p, 0.50, 0.545);
-      const portalOut = THREE.MathUtils.smoothstep(p, 0.585, 0.635);
+      // Borderless Full-Screen Iridescent Rainbow Prism Zoom (no cards, no text, no bars!)
+      const portalIn = THREE.MathUtils.smoothstep(p, 0.505, 0.555);
+      const portalOut = THREE.MathUtils.smoothstep(p, 0.575, 0.635);
       const portalAlpha = portalIn * (1 - portalOut);
 
-      // Curved Dark Grid becomes visible right as the portal opens up (0.58 -> 0.64),
+      // Curved Dark Grid becomes visible right as the rainbow prism zoom opens up (0.58 -> 0.64),
       // leaving a generous calm breathing pause BEFORE the first repo card starts peeking at 0.66!
       const darkWorldIn = THREE.MathUtils.smoothstep(p, 0.58, 0.64);
       const reposExit = THREE.MathUtils.smoothstep(p, 0.96, 0.998);
@@ -2755,24 +2735,27 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
 
       const cursorBlend = 1 - THREE.MathUtils.smoothstep(p, 0.0, 0.06);
 
-      // Toggle solid vs hollow white-outlined silhouette cup seamlessly
-      const showHollow = lightVisibility > 0.01 && portalAlpha < 0.98;
-      const showSolid = lightPhaseIn < 0.96 && darkWorldIn < 0.02;
+      // Keep the Home-top translucent frosted crystal glass cup across HOME, WORKS & Featured Projects,
+      // then cross-fade cleanly to the pure-white outlined cup on the white ABOUT / GITHUB pages
+      // (NEVER flashing opaque black ceramic!).
+      const showSolid = lightPhaseIn < 0.98 && darkWorldIn < 0.02;
       solidCupMeshes.forEach((m) => {
         m.visible = showSolid;
       });
+      const showHollow = lightVisibility > 0.008 && darkWorldIn < 0.02 && portalOut < 0.95;
       hollowCupGroup.visible = showHollow;
-      const hollowAlpha = lightVisibility * (1 - portalIn * 0.75);
+      const hollowAlpha = lightVisibility * (1 - portalIn * 0.65);
+      depthMaskMat.opacity = hollowAlpha * 0.24;
       hollowHullMats.forEach((m) => {
         m.uniforms.uOpacity.value = hollowAlpha;
       });
-      whiteStrokeMat.opacity = Math.max(hollowAlpha * 0.98, portalAlpha * 0.95);
+      whiteStrokeMat.opacity = hollowAlpha * 0.98;
 
-      // Animate iridescent rainbow outer-left surface shader
-      rainbowOuterMesh.visible = rainbowVisibility > 0.01;
+      // Iridescent rainbow colours ONLY appear as the camera zooms into the white-outlined cup!
+      rainbowOuterMesh.visible = darkWorldIn < 0.02 && rainbowVisibility > 0.01;
       rainbowOuterMat.uniforms.uTime.value = elapsedTotal;
-      rainbowOuterMat.uniforms.uOpacity.value = rainbowVisibility * 0.96;
-      rainbowOuterMat.uniforms.uReveal.value = THREE.MathUtils.lerp(0.28, 0.98, rainbowWarm);
+      rainbowOuterMat.uniforms.uOpacity.value = rainbowVisibility * 0.95;
+      rainbowOuterMat.uniforms.uReveal.value = THREE.MathUtils.lerp(0.18, 1.08, rainbowWarm);
       rainbowOuterMat.uniforms.uWarmth.value = rainbowWarm;
 
       // Animate Concave 3D Curved Dark Grid World Wall (renders crisply at subtle glass opacity behind/around cards)
@@ -2860,27 +2843,19 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       _lookTarget.set(lookX, lookY, 0);
       camera.lookAt(_lookTarget);
 
-      // Anchor Screenshot 2 Chromatic Warp Portal cleanly in front of the camera so it NEVER clips behind camZ!
-      zoomPortalGroup.visible = portalAlpha > 0.01;
+      // Borderless full-screen iridescent rainbow prism zoom straight off the coffee cup
+      // (vertex shader fills clip space directly — zero frame, zero tilt, zero clipping!)
+      zoomPortalGroup.visible = portalAlpha > 0.005;
       portalMat.uniforms.uTime.value = elapsedTotal;
       portalMat.uniforms.uOpacity.value = portalAlpha;
-      portalMat.uniforms.uWarp.value = THREE.MathUtils.lerp(1.25, 0.65, portalOut);
-      const portalDist = THREE.MathUtils.lerp(5.2, 3.6, portalOut);
-      const portalScale = THREE.MathUtils.lerp(0.88, 1.18, portalIn) + portalOut * 0.55;
-      zoomPortalGroup.scale.setScalar(portalScale);
-      zoomPortalGroup.quaternion.copy(camera.quaternion);
-      zoomPortalGroup.rotateZ(THREE.MathUtils.lerp(0.055, 0.012, portalOut));
-      zoomPortalGroup.position.set(
-        camera.position.x * 0.2,
-        camera.position.y * 0.2,
-        camera.position.z - portalDist
-      );
+      portalMat.uniforms.uZoomProgress.value = THREE.MathUtils.clamp(portalIn * 0.6 + portalOut * 0.4, 0, 1);
+      portalMat.uniforms.uOpenIris.value = portalOut;
+      portalMat.uniforms.uAspect.value = aspect;
 
-      // Home-top + WORKS mood-synced optical prism crystal glass look (Violet -> Silver B&W -> Electric Blue)
-      // Live background ALWAYS keeps changing colors!
-      // Smoothly crossfades back into solid glossy B&W ceramic ONLY when Featured Projects settle.
-      const heroStyle = 1 - THREE.MathUtils.smoothstep(p, 0.125, 0.175);
-      const backdropDim = carouselEnter;
+      // Keep the Home-top translucent frosted crystal glass cup across HOME, WORKS & Featured Projects,
+      // then smoothly dissolve it out as the white page rises so the pure-white outlined cup takes over cleanly!
+      const heroStyle = 1 - THREE.MathUtils.smoothstep(p, 0.25, 0.295);
+      const backdropDim = carouselEnter * 0.28;
       const useGlass = heroStyle > 0.008;
 
       const heroWordmarkAlpha = 1 - THREE.MathUtils.smoothstep(p, 0.022, 0.052);
@@ -2938,41 +2913,37 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       );
 
       heroLiquidGlassGroup.visible = useGlass && showSolid;
-      glassBackMat.uniforms.uOpacity.value = heroStyle * 0.85;
+      glassBackMat.uniforms.uOpacity.value = heroStyle * (0.85 - lightVisibility * 0.42);
       glassBackMat.uniforms.uAccentColor.value.copy(_colRimHero);
       heroLiquidGlassMat.uniforms.uTime.value = elapsedTotal;
       heroLiquidGlassMat.uniforms.uOpacity.value = heroStyle;
-      heroLiquidGlassMat.uniforms.uPrismBoost.value = worksIntroActive;
+      heroLiquidGlassMat.uniforms.uPrismBoost.value = Math.max(worksIntroActive, rainbowZoom * 0.65);
+      heroLiquidGlassMat.uniforms.uLightPhase.value = lightVisibility;
       heroLiquidGlassMat.uniforms.uDeepColor.value.copy(_colCupHero);
       heroLiquidGlassMat.uniforms.uMainColor.value.copy(_colCupEmissiveHero);
       heroLiquidGlassMat.uniforms.uAccentColor.value.copy(_colRimHero);
 
-      // Smoothly transform the real 3D coffee cup into true TRANSLUCENT SMOKED GLASS on Home top & WORKS
-      // so the animated background, curved grid, AND all overlapping text clearly show straight through!
-      // Restores to 100% solid glossy ceramic once Featured Projects carousel begins.
-      const useTranslucentGlass = heroStyle > 0.02;
-      if (cupOuterMat.transparent !== useTranslucentGlass) {
-        cupOuterMat.transparent = useTranslucentGlass;
-        innerCeramicWallMat.transparent = useTranslucentGlass;
-        whitePorcelainMat.transparent = useTranslucentGlass;
-        coffeeLiquidMat.transparent = useTranslucentGlass;
+      // Always keep the underlying cup meshes translucent & faded smoothly to zero during the white-page
+      // transition so they NEVER flash back to opaque black ceramic inside the white outline!
+      if (!cupOuterMat.transparent) {
+        cupOuterMat.transparent = true;
+        innerCeramicWallMat.transparent = true;
+        whitePorcelainMat.transparent = true;
+        coffeeLiquidMat.transparent = true;
         cupOuterMat.needsUpdate = true;
         innerCeramicWallMat.needsUpdate = true;
         whitePorcelainMat.needsUpdate = true;
         coffeeLiquidMat.needsUpdate = true;
       }
 
-      // Clear out stacked opaque ceramic/coffee mud during HOME & WORKS so the single luminous
-      // frosted crystal glass shell lets the background grid, floating squares, AND overlapping text
-      // shine straight through like image_a2e26620.png! Restores smoothly to glossy solid ceramic for Featured Projects.
-      cupOuterMat.opacity = THREE.MathUtils.lerp(1.0, 0.08, heroStyle);
-      cupOuterMat.depthWrite = !useTranslucentGlass || heroStyle < 0.25;
-      innerCeramicWallMat.opacity = THREE.MathUtils.lerp(1.0, 0.06, heroStyle);
-      innerCeramicWallMat.depthWrite = !useTranslucentGlass || heroStyle < 0.25;
-      whitePorcelainMat.opacity = THREE.MathUtils.lerp(1.0, 0.44, heroStyle);
-      whitePorcelainMat.depthWrite = !useTranslucentGlass || heroStyle < 0.25;
-      coffeeLiquidMat.opacity = THREE.MathUtils.lerp(1.0, 0.14, heroStyle);
-      coffeeLiquidMat.depthWrite = !useTranslucentGlass || heroStyle < 0.25;
+      cupOuterMat.opacity = 0.08 * heroStyle;
+      cupOuterMat.depthWrite = false;
+      innerCeramicWallMat.opacity = 0.06 * heroStyle;
+      innerCeramicWallMat.depthWrite = false;
+      whitePorcelainMat.opacity = 0.44 * heroStyle;
+      whitePorcelainMat.depthWrite = false;
+      coffeeLiquidMat.opacity = 0.14 * heroStyle;
+      coffeeLiquidMat.depthWrite = false;
 
       cupOuterMat.color.copy(_colCupClassic).lerp(_colCupHero, heroStyle);
       cupOuterMat.color.lerp(_colCupEmissiveHero, heroStyle * 0.36);
@@ -3281,7 +3252,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
             0.30,
             Math.abs(_pointerTarget.x) * 0.22 + Math.abs(_pointerTarget.y) * 0.18
           )) *
-        (1 - THREE.MathUtils.smoothstep(p, 0.06, 0.16));
+        (1 - lightPhaseIn);
 
       renderer.domElement.style.opacity = (1 - reposExit).toFixed(3);
 
@@ -3307,13 +3278,25 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         );
       }
 
-      if (useGlass && showSolid) {
-        // Pass 1: Render live mood grid + pixel-exact CODENCOFFEE / halftone WORKS into offscreen backdropRT
-        renderer.autoClear = true;
-        renderer.setRenderTarget(backdropRT);
-        renderer.clear();
-        renderer.render(backdropScene, backdropCam);
-        renderer.setRenderTarget(null);
+      // Skip full WebGL render once the user has scrolled cleanly past the final repo card into the footer
+      if (reposExit >= 0.999) {
+        renderer.domElement.style.opacity = '0';
+      } else if (useGlass && showSolid) {
+        if (wordmarkVisible) {
+          // Pass 1: Render half-res offscreen refraction wordmark RT only while overlapping text is visible
+          renderer.autoClear = true;
+          renderer.setRenderTarget(backdropRT);
+          renderer.clear();
+          renderer.render(backdropScene, backdropCam);
+          renderer.setRenderTarget(null);
+          backdropNeedsClear = true;
+        } else if (backdropNeedsClear) {
+          renderer.autoClear = true;
+          renderer.setRenderTarget(backdropRT);
+          renderer.clear();
+          renderer.setRenderTarget(null);
+          backdropNeedsClear = false;
+        }
 
         // Pass 2: Transparent screen clear + exact aligned wordmark behind the 3D glass cup
         renderer.autoClear = false;

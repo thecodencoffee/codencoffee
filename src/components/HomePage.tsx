@@ -232,6 +232,9 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   useEffect(() => {
     let rafId = 0;
+    let lastTs = performance.now();
+    let smoothRawP = 0;
+    let lastBlurStep = -1;
 
     const smoothstep = (x: number, e0: number, e1: number) => {
       const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
@@ -241,6 +244,14 @@ export const HomePage: React.FC<HomePageProps> = ({
     const repoCount = allPublicRepos.length;
 
     const updateScrollChoreography = () => {
+      if (document.hidden) {
+        rafId = requestAnimationFrame(updateScrollChoreography);
+        return;
+      }
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+
       const stage = stageRef.current;
       const overlay = stageOverlayRef.current;
 
@@ -250,9 +261,10 @@ export const HomePage: React.FC<HomePageProps> = ({
         const maxScroll = Math.max(1, rect.height - vh);
         const rawP = Math.max(0, Math.min(1, -rect.top / maxScroll));
 
-        // Direct 1:1 user scroll feed (no double-damping lag or catch-up rushing!)
+        // Feed exact raw scroll to CoffeeCup3D (matched lambda=14 damping)
         scrollProgressRef.current = rawP;
-        const p = mapRawScrollToStory(rawP, repoCount);
+        smoothRawP = smoothRawP + (rawP - smoothRawP) * (1 - Math.exp(-14.0 * dt));
+        const p = mapRawScrollToStory(smoothRawP, repoCount);
 
         // Completely hide fixed overlay right after the last repo card so Footer shows cleanly
         const runwayDone = rawP >= 0.998;
@@ -326,9 +338,12 @@ export const HomePage: React.FC<HomePageProps> = ({
           const ghOut = 1 - smoothstep(p, 0.515, 0.56);
           const ghAlpha = ghIn * ghOut;
           githubOverlayRef.current.style.opacity = ghAlpha.toFixed(3);
-          const blurPx = ghBlur * 8;
-          githubOverlayRef.current.style.filter =
-            blurPx > 0.1 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
+          const blurStep = Math.round(ghBlur * 4);
+          if (blurStep !== lastBlurStep) {
+            lastBlurStep = blurStep;
+            githubOverlayRef.current.style.filter =
+              blurStep > 0 ? `blur(${blurStep}px)` : 'none';
+          }
         }
 
         // Dark Curved Perspective Grid World Behind Breathing Gap & All Public GitHub Repos

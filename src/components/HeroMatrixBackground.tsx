@@ -262,16 +262,59 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
     const wordCanvas = document.createElement('canvas');
     const wordCtx = wordCanvas.getContext('2d');
 
+    let cachedVignette: CanvasGradient | null = null;
+    let cachedPhraseW = 240;
+    let cachedFontSize = 52;
+    let lastWordDrawT = -1;
+    let lastWordRgbKey = '';
+
+    const activeTiles: {
+      tile: WallTile;
+      u0: number;
+      u1: number;
+      v0: number;
+      v1: number;
+      popZ: number;
+      alpha: number;
+    }[] = tiles.map((tile) => ({
+      tile,
+      u0: 0,
+      u1: 0,
+      v0: 0,
+      v1: 0,
+      popZ: 0,
+      alpha: 0,
+    }));
+
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // Dark atmospheric LED wall renders crisply at DPR 1.0 with 75% less GPU/CPU fill-rate
+      dpr = Math.min(window.devicePixelRatio || 1, 1.0);
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      wordCanvas.width = Math.max(512, Math.min(1280, Math.floor(width * 0.8)));
-      wordCanvas.height = Math.max(256, Math.min(720, Math.floor(height * 0.8)));
+      cachedVignette = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.5,
+        Math.min(width, height) * 0.28,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.78
+      );
+      cachedVignette.addColorStop(0, 'rgba(2, 2, 4, 0)');
+      cachedVignette.addColorStop(0.7, 'rgba(2, 3, 6, 0.24)');
+      cachedVignette.addColorStop(1, 'rgba(1, 1, 3, 0.76)');
+
+      wordCanvas.width = Math.max(384, Math.min(640, Math.floor(width * 0.45)));
+      wordCanvas.height = Math.max(192, Math.min(360, Math.floor(height * 0.45)));
+      cachedFontSize = Math.round(Math.max(28, wordCanvas.width * 0.105));
+      if (wordCtx) {
+        wordCtx.font = `900 ${cachedFontSize}px "Archivo", "Helvetica Neue", Arial, sans-serif`;
+        cachedPhraseW = Math.max(60, wordCtx.measureText('CODENCOFFEE   ').width);
+      }
+      lastWordDrawT = -1;
     };
 
     resize();
@@ -350,30 +393,35 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
     /** Updates the offscreen alternating-direction CODENCOFFEE graphic for Wordmark Scenes (1 & 3) */
     const drawWordmarkLayer = (t: number, rgb: [number, number, number]) => {
       if (!wordCtx) return;
+      const rgbKey = `${rgb[0]},${rgb[1]},${rgb[2]}`;
+      // Throttle wordmark offscreen redraw to ~24 fps (zero noticeable difference, huge CPU saving!)
+      if (lastWordDrawT >= 0 && t - lastWordDrawT < 0.042 && lastWordRgbKey === rgbKey) {
+        return;
+      }
+      lastWordDrawT = t;
+      lastWordRgbKey = rgbKey;
+
       const cw = wordCanvas.width;
       const ch = wordCanvas.height;
       wordCtx.clearRect(0, 0, cw, ch);
 
       const [r, g, b] = rgb;
       wordCtx.save();
-      // Subtle diagonal architectural sweep reminiscent of image_fd033745.png
       wordCtx.translate(cw * 0.5, ch * 0.5);
       wordCtx.rotate((-6.5 * Math.PI) / 180);
       wordCtx.translate(-cw * 0.5, -ch * 0.5);
 
-      const fontSize = Math.round(Math.max(46, cw * 0.105));
-      wordCtx.font = `900 ${fontSize}px "Archivo", "Helvetica Neue", Arial, sans-serif`;
+      wordCtx.font = `900 ${cachedFontSize}px "Archivo", "Helvetica Neue", Arial, sans-serif`;
       wordCtx.textAlign = 'left';
       wordCtx.textBaseline = 'middle';
 
       const phrase = 'CODENCOFFEE   ';
-      const phraseW = Math.max(100, wordCtx.measureText(phrase).width);
+      const phraseW = cachedPhraseW;
       const rowCount = 5;
       const rowGap = ch * 0.235;
       const baseTop = ch * 0.04;
 
       for (let ri = 0; ri < rowCount; ri++) {
-        // Row 1: right -> left, Row 2: left -> right, alternating every row!
         const dir = ri % 2 === 0 ? -1 : 1;
         const speedPx = phraseW * 0.12;
         const rawOffset = ((t * speedPx * dir + ri * 170) % phraseW + phraseW) % phraseW;
@@ -391,7 +439,10 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
     const renderFrame = (now: number) => {
       const t = prefersReducedMotion ? 0 : (now - startTime) * 0.001;
 
-      if (wrapperRef?.current && parseFloat(wrapperRef.current.style.opacity || '1') <= 0.005) {
+      if (
+        document.hidden ||
+        (wrapperRef?.current && parseFloat(wrapperRef.current.style.opacity || '1') <= 0.005)
+      ) {
         rafId = requestAnimationFrame(renderFrame);
         return;
       }
@@ -444,22 +495,12 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
 
       const tunnelPulse = 0.012 * Math.sin(t * 0.6);
 
-      // Compute depth order so popped-forward LED square tiles cleanly occlude recessed ones
-      const activeTiles: {
-        tile: WallTile;
-        u0: number;
-        u1: number;
-        v0: number;
-        v1: number;
-        popZ: number;
-        alpha: number;
-      }[] = [];
-
       const gapU = 0.0022;
       const gapV = 0.0038;
 
       for (let i = 0; i < tiles.length; i++) {
         const tile = tiles[i];
+        const entry = activeTiles[i];
         const u0 = tile.col / TILE_COLS + gapU;
         const u1 = (tile.col + 1) / TILE_COLS - gapU;
         const v0 = tile.row / TILE_ROWS + gapV;
@@ -470,15 +511,23 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
         const alpha =
           tile.baseAlpha * (0.50 + 0.50 * wave) * (0.34 + 0.66 * edgeFade) * moodStrength;
 
-        activeTiles.push({ tile, u0, u1, v0, v1, popZ, alpha });
+        entry.tile = tile;
+        entry.u0 = u0;
+        entry.u1 = u1;
+        entry.v0 = v0;
+        entry.v1 = v1;
+        entry.popZ = popZ;
+        entry.alpha = alpha;
       }
 
       activeTiles.sort((a, b) => a.popZ - b.popZ);
 
       const [hr, hg, hb] = mood.highlight;
 
-      // 2. Render EVERY curved architectural LED square tile individually with thick black seams,
-      //    fine 4x4 internal hairline sub-grid, LED dot-matrix texture, and ONLY the active wall graphic!
+      const darkSubStroke = `rgba(${Math.round(92 + hr * 0.22)}, ${Math.round(96 + hg * 0.22)}, ${Math.round(104 + hb * 0.22)}, 0.14)`;
+      const litSubStroke = `rgba(${Math.round(145 + hr * 0.38)}, ${Math.round(150 + hg * 0.38)}, ${Math.round(158 + hb * 0.38)}, 0.22)`;
+
+      // 2. Render EVERY curved architectural LED square tile individually with batched paths & zero gradient churn
       for (let i = 0; i < activeTiles.length; i++) {
         const { tile, u0, u1, v0, v1, popZ, alpha } = activeTiles[i];
         const color =
@@ -491,82 +540,77 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
             : ([10, 12, 16] as [number, number, number]);
 
         const [r, g, b] = color;
+        const hasLogo = showLogoWall && (tile.col + tile.row) % 2 === 0;
+        const needsClip = showWordmarkWall || hasLogo;
 
-        // Soft recessed drop shadow behind popped-forward tiles ("coming out of the wall" feel!)
+        // Soft recessed drop shadow behind popped-forward tiles
         if (popZ > 0.024 && tile.tone !== 'dark') {
-          traceCurvedQuad(u0, v0, u1, v1, popZ * 0.35, smoothMouseX, smoothMouseY, 4);
+          traceCurvedQuad(u0, v0, u1, v1, popZ * 0.35, smoothMouseX, smoothMouseY, 2);
           ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.72, popZ * 4.4).toFixed(3)})`;
           ctx.fill();
         }
 
-        // Clip cleanly inside the curved LED square tile
-        ctx.save();
-        traceCurvedQuad(u0, v0, u1, v1, popZ, smoothMouseX, smoothMouseY, 5);
-        ctx.clip();
+        traceCurvedQuad(u0, v0, u1, v1, popZ, smoothMouseX, smoothMouseY, 2);
+        if (tile.tone === 'dark') {
+          ctx.fillStyle = 'rgba(4, 6, 9, 0.95)';
+        } else {
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${Math.min(0.84, alpha * 0.88).toFixed(3)})`;
+        }
+        ctx.fill();
 
-        // Measure screen bounds of this square tile
+        // Measure screen bounds of this square tile once
         project(u0, v0, popZ, smoothMouseX, smoothMouseY, pTL);
         project(u1, v1, popZ, smoothMouseX, smoothMouseY, pBR);
-        const minX = Math.min(pTL.x, pBR.x) - 16;
-        const minY = Math.min(pTL.y, pBR.y) - 16;
-        const boxW = Math.abs(pBR.x - pTL.x) + 32;
-        const boxH = Math.abs(pBR.y - pTL.y) + 32;
+        const minX = Math.min(pTL.x, pBR.x) - 4;
+        const minY = Math.min(pTL.y, pBR.y) - 4;
+        const boxW = Math.abs(pBR.x - pTL.x) + 8;
+        const boxH = Math.abs(pBR.y - pTL.y) + 8;
 
-        // Base square fill gradient
-        const grad = ctx.createLinearGradient(pTL.x, pTL.y, pBR.x, pBR.y);
-        if (tile.tone === 'dark') {
-          grad.addColorStop(0, 'rgba(6, 8, 12, 0.94)');
-          grad.addColorStop(1, 'rgba(2, 3, 5, 0.96)');
-        } else {
-          grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${Math.min(0.90, alpha * 1.18).toFixed(3)})`);
-          grad.addColorStop(0.6, `rgba(${r}, ${g}, ${b}, ${(alpha * 0.68).toFixed(3)})`);
-          grad.addColorStop(
-            1,
-            `rgba(${Math.max(4, r - 28)}, ${Math.max(4, g - 28)}, ${Math.max(8, b - 28)}, ${(alpha * 0.38).toFixed(3)})`
-          );
-        }
-        ctx.fillStyle = grad;
-        ctx.fillRect(minX, minY, boxW, boxH);
+        if (needsClip) {
+          ctx.save();
+          ctx.clip();
 
-        // STRICTLY ALTERNATING WALL GRAPHICS (NEVER BOTH ON THE SAME FRAME!):
-        // - Wordmark Mode (Scenes 1 & 3): Monumental alternating-row CODENCOFFEE etched continuously across the tiles
-        if (showWordmarkWall) {
-          ctx.globalAlpha =
-            tile.tone === 'dark'
-              ? 0.24 * wallGraphicAmt
-              : Math.min(0.92, (0.36 + alpha * 0.82) * wallGraphicAmt);
-          ctx.drawImage(
-            wordCanvas,
-            u0 * wordCanvas.width,
-            v0 * wordCanvas.height,
-            (u1 - u0) * wordCanvas.width,
-            (v1 - v0) * wordCanvas.height,
-            pTL.x - 2,
-            pTL.y - 2,
-            pBR.x - pTL.x + 4,
-            pBR.y - pTL.y + 4
-          );
-          ctx.globalAlpha = 1.0;
-        }
+          // - Wordmark Mode (Scenes 1 & 3): Monumental alternating-row CODENCOFFEE etched continuously across tiles
+          if (showWordmarkWall) {
+            ctx.globalAlpha =
+              tile.tone === 'dark'
+                ? 0.24 * wallGraphicAmt
+                : Math.min(0.92, (0.36 + alpha * 0.82) * wallGraphicAmt);
+            ctx.drawImage(
+              wordCanvas,
+              u0 * wordCanvas.width,
+              v0 * wordCanvas.height,
+              (u1 - u0) * wordCanvas.width,
+              (v1 - v0) * wordCanvas.height,
+              pTL.x - 2,
+              pTL.y - 2,
+              pBR.x - pTL.x + 4,
+              pBR.y - pTL.y + 4
+            );
+            ctx.globalAlpha = 1.0;
+          }
 
-        // - Logo Mode (Scenes 0 & 2): Clean codencoffee cup-code emblems scrolling UP/DOWN per column INSIDE the tiles!
-        if (showLogoWall && (tile.col + tile.row) % 2 === 0) {
-          const uCenter = (u0 + u1) * 0.5;
-          const vSpan = v1 - v0;
-          const scrollFrac = ((t * 0.42 * tile.colDir + tile.col * 0.31) % 1.0 + 1.0) % 1.0;
-          const vBase = v0 + (scrollFrac - 0.5) * vSpan * 1.4;
-          project(uCenter, vBase, popZ, smoothMouseX, smoothMouseY, pC);
-          project(u1, vBase, popZ, smoothMouseX, smoothMouseY, pR);
-          const embSize = Math.max(22, Math.abs(pR.x - pC.x) * 1.38);
-          const embAlpha =
-            (tile.tone === 'dark' ? 0.24 : 0.22 + alpha * 0.38) * wallGraphicAmt;
-          drawCodeNCoffeeEmblem(
-            ctx,
-            pC.x,
-            pC.y,
-            embSize,
-            `rgba(${hr}, ${hg}, ${hb}, ${Math.min(0.72, embAlpha).toFixed(3)})`
-          );
+          // - Logo Mode (Scenes 0 & 2): Clean codencoffee cup-code emblems scrolling UP/DOWN per column INSIDE the tiles
+          if (hasLogo) {
+            const uCenter = (u0 + u1) * 0.5;
+            const vSpan = v1 - v0;
+            const scrollFrac = ((t * 0.42 * tile.colDir + tile.col * 0.31) % 1.0 + 1.0) % 1.0;
+            const vBase = v0 + (scrollFrac - 0.5) * vSpan * 1.4;
+            project(uCenter, vBase, popZ, smoothMouseX, smoothMouseY, pC);
+            project(u1, vBase, popZ, smoothMouseX, smoothMouseY, pR);
+            const embSize = Math.max(22, Math.abs(pR.x - pC.x) * 1.38);
+            const embAlpha =
+              (tile.tone === 'dark' ? 0.24 : 0.22 + alpha * 0.38) * wallGraphicAmt;
+            drawCodeNCoffeeEmblem(
+              ctx,
+              pC.x,
+              pC.y,
+              embSize,
+              `rgba(${hr}, ${hg}, ${hb}, ${Math.min(0.72, embAlpha).toFixed(3)})`
+            );
+          }
+
+          ctx.restore();
         }
 
         // Fine LED dot-matrix pixel texture inside every lit square
@@ -577,38 +621,30 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
           ctx.globalAlpha = 1.0;
         }
 
-        // Fine internal 4x4 architectural hairline sub-grid clipped neatly inside each square
-        ctx.strokeStyle =
-          tile.tone === 'dark'
-            ? `rgba(${Math.round(92 + hr * 0.22)}, ${Math.round(96 + hg * 0.22)}, ${Math.round(104 + hb * 0.22)}, 0.14)`
-            : `rgba(${Math.round(145 + hr * 0.38)}, ${Math.round(150 + hg * 0.38)}, ${Math.round(158 + hb * 0.38)}, 0.22)`;
+        // Batched internal 4x4 architectural hairline sub-grid (1 draw call per tile instead of 6!)
+        ctx.strokeStyle = tile.tone === 'dark' ? darkSubStroke : litSubStroke;
         ctx.lineWidth = 0.7;
-
+        ctx.beginPath();
         for (let sc = 1; sc < SUB_GRID; sc++) {
           const su = u0 + ((u1 - u0) * sc) / SUB_GRID;
-          ctx.beginPath();
-          for (let k = 0; k <= 4; k++) {
-            project(su, v0 + ((v1 - v0) * k) / 4, popZ, smoothMouseX, smoothMouseY, pt);
+          for (let k = 0; k <= 2; k++) {
+            project(su, v0 + ((v1 - v0) * k) / 2, popZ, smoothMouseX, smoothMouseY, pt);
             if (k === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           }
-          ctx.stroke();
         }
         for (let sr = 1; sr < SUB_GRID; sr++) {
           const sv = v0 + ((v1 - v0) * sr) / SUB_GRID;
-          ctx.beginPath();
-          for (let k = 0; k <= 4; k++) {
-            project(u0 + ((u1 - u0) * k) / 4, sv, popZ, smoothMouseX, smoothMouseY, pt);
+          for (let k = 0; k <= 2; k++) {
+            project(u0 + ((u1 - u0) * k) / 2, sv, popZ, smoothMouseX, smoothMouseY, pt);
             if (k === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           }
-          ctx.stroke();
         }
-
-        ctx.restore();
+        ctx.stroke();
 
         // Thick crisp dark structural mullion seam + subtle bright rim on popped tiles
-        traceCurvedQuad(u0, v0, u1, v1, popZ, smoothMouseX, smoothMouseY, 5);
+        traceCurvedQuad(u0, v0, u1, v1, popZ, smoothMouseX, smoothMouseY, 2);
         ctx.strokeStyle = 'rgba(2, 3, 6, 0.94)';
         ctx.lineWidth = 2.6;
         ctx.stroke();
@@ -621,39 +657,30 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
         ctx.stroke();
       }
 
-      // 3. Minimal crisp '+' crosshairs strictly on major curved tile intersections
+      // 3. Minimal crisp '+' crosshairs strictly on major curved tile intersections (1 batched stroke call!)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
       ctx.lineWidth = 1.05;
       const arm = 4.5;
+      ctx.beginPath();
       for (let c = 1; c < TILE_COLS; c++) {
         const u = c / TILE_COLS;
         for (let r = 1; r < TILE_ROWS; r++) {
           if ((c + r) % 2 !== 0) continue;
           const v = r / TILE_ROWS;
           project(u, v, tunnelPulse + 0.008, smoothMouseX, smoothMouseY, pt);
-          ctx.beginPath();
           ctx.moveTo(pt.x - arm, pt.y);
           ctx.lineTo(pt.x + arm, pt.y);
           ctx.moveTo(pt.x, pt.y - arm);
           ctx.lineTo(pt.x, pt.y + arm);
-          ctx.stroke();
         }
       }
+      ctx.stroke();
 
-      // 4. Soft outer edge vignette so navigation & edges sit deep and cinematic
-      const vignette = ctx.createRadialGradient(
-        width * 0.5,
-        height * 0.5,
-        Math.min(width, height) * 0.28,
-        width * 0.5,
-        height * 0.5,
-        Math.max(width, height) * 0.78
-      );
-      vignette.addColorStop(0, 'rgba(2, 2, 4, 0)');
-      vignette.addColorStop(0.7, 'rgba(2, 3, 6, 0.24)');
-      vignette.addColorStop(1, 'rgba(1, 1, 3, 0.76)');
-      ctx.fillStyle = vignette;
-      ctx.fillRect(0, 0, width, height);
+      // 4. Cached outer edge vignette (zero per-frame gradient allocation)
+      if (cachedVignette) {
+        ctx.fillStyle = cachedVignette;
+        ctx.fillRect(0, 0, width, height);
+      }
 
       if (!prefersReducedMotion) {
         rafId = requestAnimationFrame(renderFrame);

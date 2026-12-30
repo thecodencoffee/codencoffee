@@ -161,7 +161,7 @@ export const NewsPage: React.FC<NewsPageProps> = ({
                   key={item.id}
                   className={`transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                     isExpanded
-                      ? 'bg-white/[0.11] backdrop-blur-md border border-white/30 my-px'
+                      ? 'bg-white/[0.12] border border-white/30 my-px'
                       : 'border-b border-white/30 hover:bg-white/[0.03]'
                   }`}
                 >
