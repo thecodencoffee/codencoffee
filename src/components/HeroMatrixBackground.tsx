@@ -70,6 +70,16 @@ export function sampleHeroMood(phase: number): HeroMoodColors {
   return MOODS[Math.floor(wrapped)];
 }
 
+export interface ActiveCardThumbState {
+  canvas: HTMLCanvasElement | null;
+  /** 0 = normal mood-cycling wall, 1 = active card thumbnail wall (color cycling frozen) */
+  blend: number;
+  /** Unique card key so blurred offscreen cache updates strictly once per card change */
+  key: string;
+  /** True for dark monochrome Featured Projects cards so their white lines/type read clearly */
+  isDarkCard?: boolean;
+}
+
 interface HeroMatrixBackgroundProps {
   /** Ref controlled by HomePage's fade opacity (0 = hidden, 1 = visible) */
   wrapperRef?: React.RefObject<HTMLDivElement | null>;
@@ -79,6 +89,8 @@ interface HeroMatrixBackgroundProps {
   heroPalettePhaseRef?: React.MutableRefObject<number>;
   /** Optional 0..1 ref hiding competing wall wordmarks/logos during the WORKS intro beat */
   worksIntroRef?: React.MutableRefObject<number>;
+  /** Shared ref holding the currently visible card's thumbnail canvas to project big on the curved wall */
+  activeCardThumbRef?: React.MutableRefObject<ActiveCardThumbState>;
 }
 
 interface WallTile {
@@ -231,6 +243,7 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
   heroGlitchRef,
   heroPalettePhaseRef,
   worksIntroRef,
+  activeCardThumbRef,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -261,6 +274,24 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
     // Offscreen canvas for monumental tilted / alternating-row CODENCOFFEE LED graphic (Scenes 1 & 3)
     const wordCanvas = document.createElement('canvas');
     const wordCtx = wordCanvas.getContext('2d');
+
+    // Offscreen pre-blurred canvases for projecting the active card thumbnail BIG behind the curved LED wall
+    const thumbBlurCanvas = document.createElement('canvas');
+    thumbBlurCanvas.width = 256;
+    thumbBlurCanvas.height = 176;
+    const thumbBlurCtx = thumbBlurCanvas.getContext('2d');
+
+    const prevThumbBlurCanvas = document.createElement('canvas');
+    prevThumbBlurCanvas.width = 256;
+    prevThumbBlurCanvas.height = 176;
+    const prevThumbBlurCtx = prevThumbBlurCanvas.getContext('2d');
+
+    let lastThumbKey = '';
+    let hasThumb = false;
+    let hasPrevThumb = false;
+    let thumbCrossFade = 1;
+    let moodClock = 0;
+    let lastFrameNow = performance.now();
 
     let cachedVignette: CanvasGradient | null = null;
     let cachedPhraseW = 240;
@@ -436,7 +467,54 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
       wordCtx.restore();
     };
 
+    /** Updates the small pre-blurred thumbnail cache once whenever the active card changes */
+    const updateThumbBlurCache = (
+      srcCanvas: HTMLCanvasElement,
+      key: string,
+      isDarkCard: boolean
+    ) => {
+      if (!thumbBlurCtx || key === lastThumbKey) return;
+      if (hasThumb && prevThumbBlurCtx) {
+        prevThumbBlurCtx.clearRect(0, 0, prevThumbBlurCanvas.width, prevThumbBlurCanvas.height);
+        prevThumbBlurCtx.drawImage(thumbBlurCanvas, 0, 0);
+        hasPrevThumb = true;
+        thumbCrossFade = 0;
+      } else {
+        hasPrevThumb = false;
+        thumbCrossFade = 1;
+      }
+
+      const dw = thumbBlurCanvas.width;
+      const dh = thumbBlurCanvas.height;
+      thumbBlurCtx.clearRect(0, 0, dw, dh);
+      thumbBlurCtx.fillStyle = '#050507';
+      thumbBlurCtx.fillRect(0, 0, dw, dh);
+
+      // Cover-fit crop so the card thumbnail fills the entire curved LED wall with zero stretching
+      const sw = Math.max(1, srcCanvas.width);
+      const sh = Math.max(1, srcCanvas.height);
+      const scale = Math.max(dw / sw, dh / sh) * 1.12;
+      const drawW = sw * scale;
+      const drawH = sh * scale;
+      const dx = (dw - drawW) * 0.5;
+      const dy = (dh - drawH) * 0.5;
+
+      thumbBlurCtx.save();
+      if ('filter' in thumbBlurCtx) {
+        thumbBlurCtx.filter = isDarkCard
+          ? 'blur(5px) brightness(1.75) contrast(1.18)'
+          : 'blur(7px) saturate(1.26) brightness(1.16) contrast(1.08)';
+      }
+      thumbBlurCtx.drawImage(srcCanvas, dx, dy, drawW, drawH);
+      thumbBlurCtx.restore();
+
+      lastThumbKey = key;
+      hasThumb = true;
+    };
+
     const renderFrame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameNow) * 0.001));
+      lastFrameNow = now;
       const t = prefersReducedMotion ? 0 : (now - startTime) * 0.001;
 
       if (
@@ -450,10 +528,27 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
       smoothMouseX += (mouseX - smoothMouseX) * 0.045;
       smoothMouseY += (mouseY - smoothMouseY) * 0.045;
 
-      // Instant crisp scene snap every 2.8s cycling STRICTLY between:
-      // 0: Indigo-Violet (Logo columns) -> 1: Monochrome Silver (CODENCOFFEE wall)
-      // 2: Emerald Green (Logo columns) -> 3: Deep Teal-Cyan (CODENCOFFEE wall)
-      const moodPhase = prefersReducedMotion ? 0 : (t / 2.8) % 4.0;
+      // Active card thumbnail state (freezes background color cycling while any card is shown!)
+      const thumbState = activeCardThumbRef?.current;
+      const thumbBlend = thumbState ? Math.max(0, Math.min(1, thumbState.blend)) : 0;
+      if (thumbState && thumbState.canvas && thumbState.key && thumbBlend > 0.01) {
+        updateThumbBlurCache(
+          thumbState.canvas,
+          thumbState.key,
+          Boolean(thumbState.isDarkCard)
+        );
+      }
+      if (thumbCrossFade < 1) {
+        thumbCrossFade = Math.min(1, thumbCrossFade + dt * 4.5);
+      }
+      const showThumbWall = hasThumb && thumbBlend > 0.01;
+
+      // Freeze mood color cycling completely while cards are displayed so background stays calm
+      // and ONLY the active card's big thumbnail drives the wall behind the curved grid!
+      if (!prefersReducedMotion && thumbBlend < 0.05) {
+        moodClock += dt;
+      }
+      const moodPhase = prefersReducedMotion ? 0 : (moodClock / 2.8) % 4.0;
       if (heroPalettePhaseRef) {
         heroPalettePhaseRef.current = moodPhase;
       }
@@ -461,7 +556,7 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
 
       const worksAmt = worksIntroRef ? Math.max(0, Math.min(1, worksIntroRef.current)) : 0;
       const heroAmt = heroGlitchRef ? Math.max(0, Math.min(1, heroGlitchRef.current)) : 0;
-      const wallGraphicAmt = heroAmt * (1 - worksAmt);
+      const wallGraphicAmt = heroAmt * (1 - worksAmt) * (1 - thumbBlend);
 
       const showLogoWall = mood.graphicMode === 'logo' && wallGraphicAmt > 0.02;
       const showWordmarkWall = mood.graphicMode === 'wordmark' && wallGraphicAmt > 0.02;
@@ -471,11 +566,34 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
         drawWordmarkLayer(t, mood.highlight);
       }
 
+      // Smoothly neutralize mood tile colors toward dark graphite while showing card thumbnails
+      const lerpC = (a: number, b: number, k: number) => Math.round(a + (b - a) * k);
+      const wallPrimary: [number, number, number] = [
+        lerpC(mood.primary[0], 26, thumbBlend),
+        lerpC(mood.primary[1], 28, thumbBlend),
+        lerpC(mood.primary[2], 32, thumbBlend),
+      ];
+      const wallSecondary: [number, number, number] = [
+        lerpC(mood.secondary[0], 16, thumbBlend),
+        lerpC(mood.secondary[1], 17, thumbBlend),
+        lerpC(mood.secondary[2], 20, thumbBlend),
+      ];
+      const wallHighlight: [number, number, number] = [
+        lerpC(mood.highlight[0], 165, thumbBlend),
+        lerpC(mood.highlight[1], 168, thumbBlend),
+        lerpC(mood.highlight[2], 175, thumbBlend),
+      ];
+      const wallGlow: [number, number, number] = [
+        lerpC(mood.glow[0], 12, thumbBlend),
+        lerpC(mood.glow[1], 12, thumbBlend),
+        lerpC(mood.glow[2], 15, thumbBlend),
+      ];
+
       // 1. Deep jet-black studio void + subtle centered mood cyclorama glow
       ctx.fillStyle = '#020204';
       ctx.fillRect(0, 0, width, height);
 
-      const [gr, gg, gb] = mood.glow;
+      const [gr, gg, gb] = wallGlow;
       const coreGlow = ctx.createRadialGradient(
         width * (0.5 - smoothMouseX * 0.03),
         height * (0.48 - smoothMouseY * 0.02),
@@ -484,10 +602,10 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
         height * 0.5,
         Math.max(width, height) * 0.74
       );
-      coreGlow.addColorStop(0, `rgba(${gr}, ${gg}, ${gb}, ${(0.28 * moodStrength).toFixed(3)})`);
+      coreGlow.addColorStop(0, `rgba(${gr}, ${gg}, ${gb}, ${(0.28 * moodStrength * (1 - thumbBlend * 0.65)).toFixed(3)})`);
       coreGlow.addColorStop(
         0.48,
-        `rgba(${Math.round(gr * 0.48)}, ${Math.round(gg * 0.48)}, ${Math.round(gb * 0.52)}, ${(0.14 * moodStrength).toFixed(3)})`
+        `rgba(${Math.round(gr * 0.48)}, ${Math.round(gg * 0.48)}, ${Math.round(gb * 0.52)}, ${(0.14 * moodStrength * (1 - thumbBlend * 0.65)).toFixed(3)})`
       );
       coreGlow.addColorStop(1, 'rgba(2, 2, 4, 0)');
       ctx.fillStyle = coreGlow;
@@ -506,7 +624,7 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
         const v0 = tile.row / TILE_ROWS + gapV;
         const v1 = (tile.row + 1) / TILE_ROWS - gapV;
         const wave = 0.5 + 0.5 * Math.sin(t * tile.depthSpeed + tile.phase);
-        const popZ = tunnelPulse + wave * tile.depthAmp * (0.45 + 0.55 * Math.max(heroAmt, worksAmt * 0.75));
+        const popZ = tunnelPulse + wave * tile.depthAmp * (0.45 + 0.55 * Math.max(heroAmt, worksAmt * 0.75)) * (1 - thumbBlend * 0.45);
         const edgeFade = Math.sin(((tile.col + 0.5) / TILE_COLS) * Math.PI);
         const alpha =
           tile.baseAlpha * (0.50 + 0.50 * wave) * (0.34 + 0.66 * edgeFade) * moodStrength;
@@ -522,7 +640,7 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
 
       activeTiles.sort((a, b) => a.popZ - b.popZ);
 
-      const [hr, hg, hb] = mood.highlight;
+      const [hr, hg, hb] = wallHighlight;
 
       const darkSubStroke = `rgba(${Math.round(92 + hr * 0.22)}, ${Math.round(96 + hg * 0.22)}, ${Math.round(104 + hb * 0.22)}, 0.14)`;
       const litSubStroke = `rgba(${Math.round(145 + hr * 0.38)}, ${Math.round(150 + hg * 0.38)}, ${Math.round(158 + hb * 0.38)}, 0.22)`;
@@ -532,16 +650,16 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
         const { tile, u0, u1, v0, v1, popZ, alpha } = activeTiles[i];
         const color =
           tile.tone === 'primary'
-            ? mood.primary
+            ? wallPrimary
             : tile.tone === 'highlight'
-            ? mood.highlight
+            ? wallHighlight
             : tile.tone === 'secondary'
-            ? mood.secondary
+            ? wallSecondary
             : ([10, 12, 16] as [number, number, number]);
 
         const [r, g, b] = color;
         const hasLogo = showLogoWall && (tile.col + tile.row) % 2 === 0;
-        const needsClip = showWordmarkWall || hasLogo;
+        const needsClip = showWordmarkWall || hasLogo || showThumbWall;
 
         // Soft recessed drop shadow behind popped-forward tiles
         if (popZ > 0.024 && tile.tone !== 'dark') {
@@ -554,7 +672,8 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
         if (tile.tone === 'dark') {
           ctx.fillStyle = 'rgba(4, 6, 9, 0.95)';
         } else {
-          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${Math.min(0.84, alpha * 0.88).toFixed(3)})`;
+          const tileFillA = Math.min(0.84, alpha * 0.88) * (1 - thumbBlend * 0.72);
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${tileFillA.toFixed(3)})`;
         }
         ctx.fill();
 
@@ -569,6 +688,48 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
         if (needsClip) {
           ctx.save();
           ctx.clip();
+
+          // - Active Card Thumbnail Wall: Big blurred card thumbnail bent across EVERY curved LED tile (matches Alche!)
+          if (showThumbWall) {
+            const centerU = (u0 + u1) * 0.5 - 0.5;
+            const centerV = (v0 + v1) * 0.5 - 0.5;
+            const radial = Math.max(0.28, 1.0 - (centerU * centerU * 1.45 + centerV * centerV * 1.25));
+            const tileBoost =
+              tile.tone === 'dark' ? 0.56 : tile.tone === 'secondary' ? 0.72 : 0.86;
+            const baseThumbA = Math.min(0.88, thumbBlend * radial * tileBoost * 1.15);
+            const sx = u0 * thumbBlurCanvas.width;
+            const sy = v0 * thumbBlurCanvas.height;
+            const sw = (u1 - u0) * thumbBlurCanvas.width;
+            const sh = (v1 - v0) * thumbBlurCanvas.height;
+
+            if (hasPrevThumb && thumbCrossFade < 1) {
+              ctx.globalAlpha = baseThumbA * (1 - thumbCrossFade);
+              ctx.drawImage(
+                prevThumbBlurCanvas,
+                sx,
+                sy,
+                sw,
+                sh,
+                pTL.x - 2,
+                pTL.y - 2,
+                pBR.x - pTL.x + 4,
+                pBR.y - pTL.y + 4
+              );
+            }
+            ctx.globalAlpha = baseThumbA * (hasPrevThumb ? thumbCrossFade : 1);
+            ctx.drawImage(
+              thumbBlurCanvas,
+              sx,
+              sy,
+              sw,
+              sh,
+              pTL.x - 2,
+              pTL.y - 2,
+              pBR.x - pTL.x + 4,
+              pBR.y - pTL.y + 4
+            );
+            ctx.globalAlpha = 1.0;
+          }
 
           // - Wordmark Mode (Scenes 1 & 3): Monumental alternating-row CODENCOFFEE etched continuously across tiles
           if (showWordmarkWall) {
@@ -694,7 +855,7 @@ export const HeroMatrixBackground: React.FC<HeroMatrixBackgroundProps> = ({
       window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', handlePointerMove);
     };
-  }, [wrapperRef, heroGlitchRef, heroPalettePhaseRef, worksIntroRef]);
+  }, [wrapperRef, heroGlitchRef, heroPalettePhaseRef, worksIntroRef, activeCardThumbRef]);
 
   return (
     <div

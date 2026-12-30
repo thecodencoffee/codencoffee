@@ -12,7 +12,7 @@ import {
   getHomeRunwayHeightVh,
   mapRawScrollToStory,
 } from './CoffeeCup3D';
-import { HeroMatrixBackground } from './HeroMatrixBackground';
+import { ActiveCardThumbState, HeroMatrixBackground } from './HeroMatrixBackground';
 
 interface HomePageProps {
   onNavigate: (page: PageKey) => void;
@@ -43,6 +43,12 @@ export const HomePage: React.FC<HomePageProps> = ({
   const heroGlitchRef = useRef<number>(1);
   const heroPalettePhaseRef = useRef<number>(0);
   const worksIntroRef = useRef<number>(0);
+  const activeCardThumbRef = useRef<ActiveCardThumbState>({
+    canvas: null,
+    blend: 0,
+    key: '',
+    isDarkCard: false,
+  });
 
   // Light rising curtain & dark curved grid backgrounds
   const whiteCurtainRef = useRef<HTMLDivElement | null>(null);
@@ -393,6 +399,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             heroGlitchRef={heroGlitchRef}
             heroPalettePhaseRef={heroPalettePhaseRef}
             worksIntroRef={worksIntroRef}
+            activeCardThumbRef={activeCardThumbRef}
           />
 
           <h1 className="sr-only">codencoffee</h1>
@@ -432,6 +439,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             repos={allPublicRepos}
             onTimelineChange={handleTimelineChange}
             heroPalettePhaseRef={heroPalettePhaseRef}
+            activeCardThumbRef={activeCardThumbRef}
           />
 
           {/* Left-Edge Minimal Scroll Ruler (Matches Reference Screenshots 1-6) */}

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 
 import { GitHubPublicRepo, ProjectItem } from '../types';
-import { sampleHeroMood } from './HeroMatrixBackground';
+import { ActiveCardThumbState, sampleHeroMood } from './HeroMatrixBackground';
 
 export interface TimelineStatePayload {
   theme: 'dark' | 'light';
@@ -62,6 +62,8 @@ interface CoffeeCup3DProps {
   onTimelineChange?: (payload: TimelineStatePayload) => void;
   /** Shared real-time mood cycle phase ref (0..3) synced with HeroMatrixBackground */
   heroPalettePhaseRef?: React.MutableRefObject<number>;
+  /** Shared ref updated with the currently visible card thumbnail canvas for the curved LED wall */
+  activeCardThumbRef?: React.MutableRefObject<ActiveCardThumbState>;
 }
 
 // Module-scoped scratch helpers to avoid GC allocations in the render loop
@@ -922,6 +924,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
   repos = [],
   onTimelineChange,
   heroPalettePhaseRef,
+  activeCardThumbRef,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const onTimelineChangeRef = useRef(onTimelineChange);
@@ -2887,29 +2890,50 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       wordmarkOverlayMat.uniforms.uHeroAlpha.value = heroWordmarkAlpha;
       wordmarkOverlayMat.uniforms.uWorksAlpha.value = worksWordmarkAlpha;
 
-      _colCupHero.setRGB(mood.cupDeep[0] / 255, mood.cupDeep[1] / 255, mood.cupDeep[2] / 255);
-      _colCupEmissiveHero.setRGB(mood.cupMain[0] / 255, mood.cupMain[1] / 255, mood.cupMain[2] / 255);
+      // Blend cup rim/glass tint gently toward clean frosted silver-crystal while cards show (no green/color clash)
+      const cardNeutral = THREE.MathUtils.clamp(carouselVisible, 0, 1);
+      const nR = 0.72;
+      const nG = 0.75;
+      const nB = 0.80;
+      _colCupHero.setRGB(
+        THREE.MathUtils.lerp(mood.cupDeep[0] / 255, 0.08, cardNeutral),
+        THREE.MathUtils.lerp(mood.cupDeep[1] / 255, 0.09, cardNeutral),
+        THREE.MathUtils.lerp(mood.cupDeep[2] / 255, 0.11, cardNeutral)
+      );
+      _colCupEmissiveHero.setRGB(
+        THREE.MathUtils.lerp(mood.cupMain[0] / 255, 0.36, cardNeutral),
+        THREE.MathUtils.lerp(mood.cupMain[1] / 255, 0.38, cardNeutral),
+        THREE.MathUtils.lerp(mood.cupMain[2] / 255, 0.42, cardNeutral)
+      );
       _colKeyHero.setRGB(
-        0.5 + (mood.cupAccent[0] / 255) * 0.5,
-        0.5 + (mood.cupAccent[1] / 255) * 0.5,
-        0.5 + (mood.cupAccent[2] / 255) * 0.5
+        0.5 + THREE.MathUtils.lerp(mood.cupAccent[0] / 255, nR, cardNeutral) * 0.5,
+        0.5 + THREE.MathUtils.lerp(mood.cupAccent[1] / 255, nG, cardNeutral) * 0.5,
+        0.5 + THREE.MathUtils.lerp(mood.cupAccent[2] / 255, nB, cardNeutral) * 0.5
       );
-      _colRimHero.setRGB(mood.cupAccent[0] / 255, mood.cupAccent[1] / 255, mood.cupAccent[2] / 255);
+      _colRimHero.setRGB(
+        THREE.MathUtils.lerp(mood.cupAccent[0] / 255, nR, cardNeutral),
+        THREE.MathUtils.lerp(mood.cupAccent[1] / 255, nG, cardNeutral),
+        THREE.MathUtils.lerp(mood.cupAccent[2] / 255, nB, cardNeutral)
+      );
       _colHemiHero.setRGB(
-        0.35 + (mood.cupMain[0] / 255) * 0.65,
-        0.35 + (mood.cupMain[1] / 255) * 0.65,
-        0.35 + (mood.cupMain[2] / 255) * 0.65
+        0.35 + THREE.MathUtils.lerp(mood.cupMain[0] / 255, 0.45, cardNeutral) * 0.65,
+        0.35 + THREE.MathUtils.lerp(mood.cupMain[1] / 255, 0.47, cardNeutral) * 0.65,
+        0.35 + THREE.MathUtils.lerp(mood.cupMain[2] / 255, 0.50, cardNeutral) * 0.65
       );
-      _colGroundHero.setRGB(mood.cupDeep[0] / 255, mood.cupDeep[1] / 255, mood.cupDeep[2] / 255);
+      _colGroundHero.setRGB(
+        THREE.MathUtils.lerp(mood.cupDeep[0] / 255, 0.08, cardNeutral),
+        THREE.MathUtils.lerp(mood.cupDeep[1] / 255, 0.09, cardNeutral),
+        THREE.MathUtils.lerp(mood.cupDeep[2] / 255, 0.11, cardNeutral)
+      );
       _colSoftboxHero.setRGB(
-        0.4 + (mood.cupMain[0] / 255) * 0.6,
-        0.4 + (mood.cupMain[1] / 255) * 0.6,
-        0.4 + (mood.cupMain[2] / 255) * 0.6
+        0.4 + THREE.MathUtils.lerp(mood.cupMain[0] / 255, 0.45, cardNeutral) * 0.6,
+        0.4 + THREE.MathUtils.lerp(mood.cupMain[1] / 255, 0.47, cardNeutral) * 0.6,
+        0.4 + THREE.MathUtils.lerp(mood.cupMain[2] / 255, 0.50, cardNeutral) * 0.6
       );
       _colPorcEmissiveHero.setRGB(
-        (mood.cupMain[0] / 255) * 0.55,
-        (mood.cupMain[1] / 255) * 0.55,
-        (mood.cupMain[2] / 255) * 0.55
+        THREE.MathUtils.lerp(mood.cupMain[0] / 255, 0.42, cardNeutral) * 0.55,
+        THREE.MathUtils.lerp(mood.cupMain[1] / 255, 0.44, cardNeutral) * 0.55,
+        THREE.MathUtils.lerp(mood.cupMain[2] / 255, 0.48, cardNeutral) * 0.55
       );
 
       heroLiquidGlassGroup.visible = useGlass && showSolid;
@@ -3163,8 +3187,8 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
             ? (1 - THREE.MathUtils.smoothstep(bestRDist, 0.08, 0.20)) * reposVisible
             : 0;
 
-        // Soft atmospheric enlarged echo of the active repo behind the curved grid
-        if (repoIdx >= 0 && repoIdx < repoCount && reposVisible > 0.02) {
+        // Soft atmospheric enlarged echo behind the curved grid (only used when curved wall thumbnail ref isn't active)
+        if (!activeCardThumbRef && repoIdx >= 0 && repoIdx < repoCount && reposVisible > 0.02) {
           bgEchoMesh.visible = true;
           if (bgEchoMat.map !== repoCards[repoIdx].tex) {
             bgEchoMat.map = repoCards[repoIdx].tex;
@@ -3177,6 +3201,28 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         }
       } else {
         bgEchoMesh.visible = false;
+      }
+
+      // Sync active card thumbnail canvas to the curved LED wall background (WORKS & REPOS cards)
+      if (activeCardThumbRef) {
+        if (carouselVisible > 0.01 && featIdx >= 0 && featIdx < cardCount) {
+          const cardCanvas = cardMeshes[featIdx].mat.map?.image as HTMLCanvasElement | undefined;
+          activeCardThumbRef.current.canvas = cardCanvas || null;
+          activeCardThumbRef.current.blend = carouselVisible;
+          activeCardThumbRef.current.key = `feat-${featIdx}`;
+          activeCardThumbRef.current.isDarkCard = true;
+        } else if (reposVisible > 0.01 && repoIdx >= 0 && repoIdx < repoCount) {
+          const repoCanvas = repoCards[repoIdx].tex.image as HTMLCanvasElement | undefined;
+          activeCardThumbRef.current.canvas = repoCanvas || null;
+          activeCardThumbRef.current.blend = reposVisible;
+          activeCardThumbRef.current.key = `repo-${repoIdx}`;
+          activeCardThumbRef.current.isDarkCard = false;
+        } else {
+          activeCardThumbRef.current.blend = 0;
+          activeCardThumbRef.current.canvas = null;
+          activeCardThumbRef.current.key = '';
+          activeCardThumbRef.current.isDarkCard = false;
+        }
       }
 
       // Sync theme, section ruler label, and HTML overlays cleanly
@@ -3347,7 +3393,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [scrollProgressRef, projectsKey, reposKey]);
+  }, [scrollProgressRef, projectsKey, reposKey, activeCardThumbRef]);
 
   return (
     <div
