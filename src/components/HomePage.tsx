@@ -13,6 +13,7 @@ import {
   mapRawScrollToStory,
 } from './CoffeeCup3D';
 import { ActiveCardThumbState, HeroMatrixBackground } from './HeroMatrixBackground';
+import { CodeTypingPreview } from './CodeTypingPreview';
 
 interface HomePageProps {
   onNavigate: (page: PageKey) => void;
@@ -297,23 +298,23 @@ export const HomePage: React.FC<HomePageProps> = ({
         const worksOut = smoothstep(p, 0.118, 0.152);
         worksIntroRef.current = worksIn * (1 - worksOut);
 
-        // Keep animated concave mosaic grid visible behind HOME + WORKS, pause under the light curtain, and bring it back behind REPOS
+        // Keep animated concave mosaic grid visible behind HOME + WORKS + zoom beat, pause under the light curtain, and bring it back behind REPOS
         if (heroBgRef.current) {
-          const heroEarly = 1 - smoothstep(p, 0.26, 0.30);
+          const heroEarly = 1 - smoothstep(p, 0.345, 0.382);
           const heroLate = smoothstep(p, 0.56, 0.62) * (1 - smoothstep(p, 0.96, 0.996));
           heroBgRef.current.style.opacity = Math.max(heroEarly, heroLate).toFixed(3);
         }
 
         // Ultra-subtle vignette tint behind Featured Projects curved carousel so animated mosaic grid shines clearly
         if (backdropFadeRef.current) {
-          const enterTint = smoothstep(p, 0.115, 0.16);
-          const leaveTint = 1 - smoothstep(p, 0.24, 0.28);
+          const enterTint = smoothstep(p, 0.115, 0.155);
+          const leaveTint = 1 - smoothstep(p, 0.265, 0.285);
           backdropFadeRef.current.style.opacity = (enterTint * leaveTint * 0.18).toFixed(3);
         }
 
-        // Rising Curved White Sheet Curtain (stays subtly behind the slanted white edges of the zoom portal!)
+        // Rising Curved White Sheet Curtain (rises right after last card fades + zoom out + slight zoom in!)
         if (whiteCurtainRef.current) {
-          const rise = smoothstep(p, 0.24, 0.30);
+          const rise = smoothstep(p, 0.335, 0.372);
           const fadeOut = 1 - smoothstep(p, 0.57, 0.625);
           if (rise <= 0.001 || fadeOut <= 0.001) {
             whiteCurtainRef.current.style.opacity = '0';
@@ -327,8 +328,8 @@ export const HomePage: React.FC<HomePageProps> = ({
 
         // ABOUT ME Left-Side English Block
         if (aboutOverlayRef.current) {
-          const aboutIn = smoothstep(p, 0.29, 0.325);
-          const aboutOut = 1 - smoothstep(p, 0.375, 0.405);
+          const aboutIn = smoothstep(p, 0.365, 0.392);
+          const aboutOut = 1 - smoothstep(p, 0.425, 0.450);
           const aboutAlpha = aboutIn * aboutOut;
           aboutOverlayRef.current.style.opacity = aboutAlpha.toFixed(3);
           const shiftY = (1 - aboutIn) * 24 - (1 - aboutOut) * 18;
@@ -339,9 +340,9 @@ export const HomePage: React.FC<HomePageProps> = ({
 
         // GITHUB OVERVIEW (Giant Outline + Right-Side Live GitHub Stats, blurring into Chromatic Warp Portal)
         if (githubOverlayRef.current) {
-          const ghIn = smoothstep(p, 0.39, 0.43);
-          const ghBlur = smoothstep(p, 0.48, 0.54);
-          const ghOut = 1 - smoothstep(p, 0.515, 0.56);
+          const ghIn = smoothstep(p, 0.442, 0.470);
+          const ghBlur = smoothstep(p, 0.495, 0.545);
+          const ghOut = 1 - smoothstep(p, 0.520, 0.565);
           const ghAlpha = ghIn * ghOut;
           githubOverlayRef.current.style.opacity = ghAlpha.toFixed(3);
           const blurStep = Math.round(ghBlur * 4);
@@ -361,7 +362,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 
         // Left-edge vertical scroll ruler color & indicator position
         if (rulerRef.current && rulerDotRef.current) {
-          const isLight = p >= 0.28 && p < 0.55;
+          const isLight = p >= 0.362 && p < 0.555;
           rulerRef.current.style.color = isLight
             ? 'rgba(15, 20, 26, 0.72)'
             : 'rgba(255, 255, 255, 0.62)';
@@ -631,6 +632,9 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Interactive Dark-Theme Code Typing Preview Box (below scroll runway — preserves all existing visuals untouched) */}
+      <CodeTypingPreview />
     </div>
   );
 };

@@ -16,7 +16,7 @@ export interface TimelineStatePayload {
   sectionLabel: string;
 }
 
-export const INTRO_RUNWAY_VH = 1220;
+export const INTRO_RUNWAY_VH = 1480;
 export const PER_REPO_VH = 240;
 export const OUTRO_RUNWAY_VH = 70;
 const REPO_ENTRY_MIN_R = -1.35; // Card 0 begins fully off-screen right and glides in gently
@@ -2709,11 +2709,15 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       const worksIntroOut = THREE.MathUtils.smoothstep(p, 0.118, 0.152);
       const worksIntroActive = worksIntroIn * (1 - worksIntroOut);
 
-      const carouselEnter = THREE.MathUtils.smoothstep(p, 0.115, 0.16);
-      const carouselExit = THREE.MathUtils.smoothstep(p, 0.23, 0.27);
+      const carouselEnter = THREE.MathUtils.smoothstep(p, 0.115, 0.155);
+      const carouselExit = THREE.MathUtils.smoothstep(p, 0.270, 0.282);
       const carouselVisible = carouselEnter * (1 - carouselExit);
 
-      const lightPhaseIn = THREE.MathUtils.smoothstep(p, 0.25, 0.30);
+      // Post-last-card beat: zoom out smoothly after last card fades completely, then zoom in a little bit
+      const worksZoomOut = THREE.MathUtils.smoothstep(p, 0.276, 0.308);
+      const worksZoomIn = THREE.MathUtils.smoothstep(p, 0.308, 0.342);
+
+      const lightPhaseIn = THREE.MathUtils.smoothstep(p, 0.335, 0.372);
       const lightPhaseOut = THREE.MathUtils.smoothstep(p, 0.57, 0.62);
       const lightVisibility = lightPhaseIn * (1 - lightPhaseOut);
 
@@ -2775,7 +2779,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         autoSpinAngle += delta * 1.15 * worksIntroActive;
       }
 
-      const baseSpin = THREE.MathUtils.smoothstep(p, 0.0, 0.25) * Math.PI * 1.15;
+      const baseSpin = THREE.MathUtils.smoothstep(p, 0.0, 0.28) * Math.PI * 1.15;
       const lightSpin = THREE.MathUtils.lerp(baseSpin, Math.PI * 2.0 + 0.14, lightPhaseIn);
       const finalSpin = lightSpin + rainbowZoom * 0.34;
       const worksTiltX = Math.sin(autoSpinAngle * 0.65) * 0.14 * worksIntroActive;
@@ -2821,12 +2825,18 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
       camY = THREE.MathUtils.lerp(camY, 0.08, carouselEnter);
       let camZ = THREE.MathUtils.lerp(baseCamZ, 6.45, worksIntroIn);
       camZ = THREE.MathUtils.lerp(camZ, carouselCamZ, carouselEnter);
+      // After last WORKS card fades completely: zoom OUT auto, then zoom IN a little bit before white page
+      const zoomedOutCamZ = carouselCamZ * 1.48;
+      const zoomedInCamZ = aspect < 1.0 ? 8.8 : 7.0;
+      camZ = THREE.MathUtils.lerp(camZ, zoomedOutCamZ, worksZoomOut);
+      camZ = THREE.MathUtils.lerp(camZ, zoomedInCamZ, worksZoomIn);
+      camY = THREE.MathUtils.lerp(camY, 0.22, worksZoomOut * (1 - worksZoomIn));
       let lookX = 0;
       let lookY = THREE.MathUtils.lerp(0.32, 0.04, worksIntroIn);
       lookY = THREE.MathUtils.lerp(lookY, 0.02, carouselEnter);
 
       if (lightPhaseIn > 0 && darkWorldIn < 0.01) {
-        camZ = THREE.MathUtils.lerp(camZ, aspect < 1.0 ? 8.8 : 7.0, lightPhaseIn);
+        camZ = THREE.MathUtils.lerp(camZ, zoomedInCamZ, lightPhaseIn);
         camY = THREE.MathUtils.lerp(camY, 0.18, lightPhaseIn);
         lookY = THREE.MathUtils.lerp(lookY, 0.04, lightPhaseIn);
 
@@ -2857,7 +2867,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
 
       // Keep the Home-top translucent frosted crystal glass cup across HOME, WORKS & Featured Projects,
       // then smoothly dissolve it out as the white page rises so the pure-white outlined cup takes over cleanly!
-      const heroStyle = 1 - THREE.MathUtils.smoothstep(p, 0.25, 0.295);
+      const heroStyle = 1 - THREE.MathUtils.smoothstep(p, 0.335, 0.370);
       const backdropDim = carouselEnter * 0.28;
       const useGlass = heroStyle > 0.008;
 
@@ -3037,13 +3047,14 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
         pt.mat.opacity = pt.peakOpacity * fadeIn * fadeOut * steamVisibility;
       }
 
-      // 1. Curved 3D Featured Projects Carousel (p: 0.125 -> 0.255)
+      // 1. Curved 3D Featured Projects Carousel (every card including the last card fades out completely!)
       let featIdx = -1;
       let featAlpha = 0;
+      let bestCardAlpha = 0;
       if (cardCount > 0) {
-        const scrollT = THREE.MathUtils.clamp((p - 0.13) / 0.115, 0, 1);
+        const scrollT = THREE.MathUtils.clamp((p - 0.125) / 0.150, 0, 1);
         const minPos = -1.12;
-        const maxPos = Math.max(0, cardCount - 0.92);
+        const maxPos = Math.max(0, cardCount - 1) + 1.85;
         const carouselPos = THREE.MathUtils.lerp(minPos, maxPos, scrollT);
 
         let bestDist = Infinity;
@@ -3075,6 +3086,7 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
           if (absDelta < bestDist) {
             bestDist = absDelta;
             featIdx = i;
+            bestCardAlpha = alpha;
           }
         }
         featAlpha =
@@ -3205,10 +3217,10 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
 
       // Sync active card thumbnail canvas to the curved LED wall background (WORKS & REPOS cards)
       if (activeCardThumbRef) {
-        if (carouselVisible > 0.01 && featIdx >= 0 && featIdx < cardCount) {
+        if (carouselVisible > 0.01 && featIdx >= 0 && featIdx < cardCount && bestCardAlpha > 0.01) {
           const cardCanvas = cardMeshes[featIdx].mat.map?.image as HTMLCanvasElement | undefined;
           activeCardThumbRef.current.canvas = cardCanvas || null;
-          activeCardThumbRef.current.blend = carouselVisible;
+          activeCardThumbRef.current.blend = Math.min(1, bestCardAlpha * 1.35);
           activeCardThumbRef.current.key = `feat-${featIdx}`;
           activeCardThumbRef.current.isDarkCard = true;
         } else if (reposVisible > 0.01 && repoIdx >= 0 && repoIdx < repoCount) {
@@ -3227,13 +3239,13 @@ export const CoffeeCup3D: React.FC<CoffeeCup3DProps> = ({
 
       // Sync theme, section ruler label, and HTML overlays cleanly
       if (onTimelineChangeRef.current) {
-        const theme: 'dark' | 'light' = p >= 0.28 && p < 0.55 ? 'light' : 'dark';
+        const theme: 'dark' | 'light' = p >= 0.362 && p < 0.555 ? 'light' : 'dark';
         const sectionLabel =
           p < 0.042
             ? 'HOME'
-            : p < 0.26
+            : p < 0.352
             ? 'WORKS'
-            : p < 0.40
+            : p < 0.450
             ? 'ABOUT'
             : p < 0.60
             ? 'GITHUB'

@@ -37,6 +37,49 @@ const PROJECT_STATUSES: ProjectStatus[] = [
 
 type RepoSortOrder = 'updated' | 'stars' | 'alphabetical';
 
+const BASE_TECH_FILTERS = ['All', 'React', 'Node.js', 'Python', 'TypeScript', 'JavaScript'];
+
+function matchesTechnology(
+  techFilter: string,
+  values: { name?: string; description?: string | null; language?: string | null; list?: string[] }
+): boolean {
+  if (techFilter === 'All') return true;
+  const target = techFilter.toLowerCase();
+  const listLower = (values.list || []).map((t) => t.toLowerCase());
+  const haystack = [
+    values.name || '',
+    values.description || '',
+    values.language || '',
+    ...listLower,
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  if (target === 'react') {
+    return (
+      listLower.some((t) => t.includes('react') || t.includes('next') || t === 'tsx' || t === 'jsx') ||
+      /\breact\b|\bnextjs\b|\bnext\.js\b/.test(haystack)
+    );
+  }
+  if (target === 'node.js') {
+    return (
+      listLower.some((t) => t.includes('node') || t.includes('express') || t.includes('nestjs')) ||
+      /\bnode\.?js\b|\bnodejs\b|\bexpress\b/.test(haystack)
+    );
+  }
+  if (target === 'python') {
+    return (
+      (values.language || '').toLowerCase() === 'python' ||
+      listLower.some((t) => t.includes('python') || t.includes('django') || t.includes('flask') || t.includes('fastapi')) ||
+      /\bpython\b/.test(haystack)
+    );
+  }
+  return (
+    (values.language || '').toLowerCase() === target ||
+    listLower.some((t) => t === target || t.includes(target))
+  );
+}
+
 export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   projects,
   selectedProjectId,
@@ -50,7 +93,30 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<
     ProjectStatus | 'All'
   >('All');
+  const [selectedTechFilter, setSelectedTechFilter] = useState<string>('All');
   const [repoSort, setRepoSort] = useState<RepoSortOrder>('updated');
+
+  // Combine core requested technology filters with detected public project/repo languages
+  const techFilters = React.useMemo(() => {
+    const result = [...BASE_TECH_FILTERS];
+    const seen = new Set(result.map((t) => t.toLowerCase()));
+    const addIfNew = (val?: string | null) => {
+      const clean = (val || '').trim();
+      if (!clean) return;
+      const lower = clean.toLowerCase();
+      if (lower === 'git' || lower === 'github' || seen.has(lower)) return;
+      if (result.length >= 12) return;
+      seen.add(lower);
+      result.push(clean);
+    };
+    githubRepos.forEach((r) => {
+      if (r.private === false && r.visibility !== 'private') {
+        addIfNew(r.language);
+      }
+    });
+    projects.forEach((p) => p.technologies.forEach((t) => addIfNew(t)));
+    return result;
+  }, [projects, githubRepos]);
 
   // Dynamically Calculated Project Statistics
   const totalProjectsCount = projects.length;
@@ -64,14 +130,19 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
     (p) => p.isOpenSource || p.categories.includes('Open Source')
   ).length;
 
-  // Filtered Projects
+  // Filtered Projects (Category + Status + Technology)
   const filteredProjects = projects.filter((project) => {
     const matchesCat =
       selectedCategory === 'All' ||
       project.categories.includes(selectedCategory);
     const matchesStatus =
       selectedStatusFilter === 'All' || project.status === selectedStatusFilter;
-    return matchesCat && matchesStatus;
+    const matchesTech = matchesTechnology(selectedTechFilter, {
+      name: project.name,
+      description: project.description,
+      list: project.technologies,
+    });
+    return matchesCat && matchesStatus && matchesTech;
   });
 
   const activeDetailProject =
@@ -79,10 +150,18 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
     filteredProjects[0] ||
     null;
 
-  // Sorted Public-Only GitHub Repositories (strictly !repo.private)
+  // Sorted & Technology-Filtered Public-Only GitHub Repositories (strictly !repo.private)
   const sortedPublicRepos = React.useMemo(() => {
     const publicOnly = githubRepos.filter(
-      (repo) => repo.private === false && repo.visibility !== 'private'
+      (repo) =>
+        repo.private === false &&
+        repo.visibility !== 'private' &&
+        matchesTechnology(selectedTechFilter, {
+          name: repo.name,
+          description: repo.description,
+          language: repo.language,
+          list: repo.topics || [],
+        })
     );
     return [...publicOnly].sort((a, b) => {
       if (repoSort === 'stars') {
@@ -95,7 +174,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
       );
     });
-  }, [githubRepos, repoSort]);
+  }, [githubRepos, repoSort, selectedTechFilter]);
 
   return (
     <div className="w-full space-y-14 sm:space-y-16">
@@ -206,6 +285,45 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                 onClick={() => setSelectedStatusFilter(status)}
               >
                 {status}
+              </SpreadingButton>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm sm:text-base font-bold text-white">
+              Filter by Technology
+            </h3>
+            <div className="flex items-center gap-3 text-xs text-white/55">
+              <span>
+                {filteredProjects.length} / {projects.length} projects
+              </span>
+              {(selectedCategory !== 'All' ||
+                selectedStatusFilter !== 'All' ||
+                selectedTechFilter !== 'All') && (
+                <SpreadingButton
+                  size="sm"
+                  onClick={() => {
+                    setSelectedCategory('All');
+                    setSelectedStatusFilter('All');
+                    setSelectedTechFilter('All');
+                  }}
+                >
+                  Reset
+                </SpreadingButton>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {techFilters.map((tech) => (
+              <SpreadingButton
+                key={tech}
+                size="sm"
+                active={selectedTechFilter === tech}
+                onClick={() => setSelectedTechFilter(tech)}
+              >
+                {tech}
               </SpreadingButton>
             ))}
           </div>
